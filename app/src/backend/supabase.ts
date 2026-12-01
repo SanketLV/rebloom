@@ -20,7 +20,7 @@ let sessionWritesBlocked = false;
 /**
  * While the user has signed out, supabase-js may not write the session back (a refresh it had in
  * flight would otherwise save it again, after signOut cleared it). PKCE verifiers still go through,
- * so a browser sign-in can start. session.ts lifts this when a sign-in begins.
+ * so a browser sign-in can start. session.ts lifts this when a sign-in is stored.
  */
 export function blockSessionWrites(blocked: boolean): void {
   sessionWritesBlocked = blocked;

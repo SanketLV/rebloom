@@ -231,15 +231,28 @@ export function onSessionChange(listener: SessionListener): () => void {
 
 /**
  * The one place every sign-in method's result goes, so all of them behave the same. Pass the call
- * itself (`setSessionFromAuth(supabase.auth.verifyOtp(...))`): supabase-js throws, rather than
- * returning an error, when the session can't be stored, and that becomes `unknown` here.
+ * itself (`setSessionFromAuth(supabase.auth.verifyOtp(...))`) or its awaited result. Storing the
+ * winner can fail (storage full); that becomes `unknown` here and nothing is announced.
  *
  * A sign-in that answers late only lands if no newer sign-in and no sign-out came in between
  * (late-anonymous-sign-in spec: sign-out wins). Only the winner is stored, here: supabase-js's own
  * save of a new account is refused by the write gate, so an overtaken sign-in never reaches
  * storage, and nothing is announced that isn't stored.
  */
-export async function setSessionFromAuth(
+export function setSessionFromAuth(
+  pending: AuthResult | Promise<AuthResult>,
+): Promise<Result<SessionUser>> {
+  // A sign-in the user started: scans wait for it instead of starting one that would overtake it.
+  const run = commitSignIn(pending);
+  userSignIns.add(run);
+  void run.finally(() => userSignIns.delete(run));
+  return run;
+}
+
+// Sign-ins the user started (email code, later Google/Apple) that haven't answered yet.
+const userSignIns = new Set<Promise<Result<SessionUser>>>();
+
+async function commitSignIn(
   pending: AuthResult | Promise<AuthResult>,
 ): Promise<Result<SessionUser>> {
   if (!client()) {
@@ -247,7 +260,6 @@ export async function setSessionFromAuth(
     return { ok: false, error: 'not_configured' };
   }
   const generation = ++signInSequence;
-  stashAnonymousSession();
   let result: AuthResult;
   try {
     result = await pending;
@@ -264,6 +276,9 @@ export async function setSessionFromAuth(
   }
   // ponytail: two overlapping sign-ins to the same account both pass the gate as refreshes, so the
   // older one's tokens may be the ones left stored. Same user either way; fine unless that matters.
+  // Taken now, not when the sign-in began: the anonymous account may have refreshed meanwhile,
+  // and only its latest tokens can still be restored at the next sign-out.
+  stashAnonymousSession();
   try {
     globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
   } catch {
@@ -460,7 +475,7 @@ export async function signOut(): Promise<Result<null>> {
  */
 export const ANON_STASH_KEY = 'rebloom-anon-session';
 
-// Called as a sign-in begins, before its answer replaces the stored session: if that session is
+// Called as a sign-in commits, just before its session replaces the stored one: if that session is
 // anonymous, keep its latest tokens aside. Never throws (a lost stash costs a new anonymous account).
 function stashAnonymousSession() {
   try {
@@ -520,32 +535,50 @@ async function timed(pending: Promise<Result<SessionUser>>): Promise<Result<Sess
 let ensuring: Promise<Result<SessionUser>> | null = null;
 
 /**
+ * The account to scan with, or null when a scan may start its own sign-in now. If the user's own
+ * sign-in is still answering, waits for it (at most SESSION_TIMEOUT_MS, then `offline`): a sign-in
+ * begun by a scan would be the newest and overtake it. Returns with nothing pending, so the caller
+ * starts its sign-in in the same turn.
+ */
+async function accountForScan(): Promise<Result<SessionUser | null>> {
+  for (;;) {
+    const current = await getCurrentUser();
+    if (!current.ok || current.value || userSignIns.size === 0) return current;
+    try {
+      await withTimeout(Promise.allSettled([...userSignIns]), SESSION_TIMEOUT_MS);
+    } catch {
+      return { ok: false, error: 'offline' };
+    }
+  }
+}
+
+/**
  * A session to send a scan with: the current one; else the anonymous one kept aside at an email
- * sign-in; else a new anonymous account. Only called when a scan is sent, never at app start.
- * Calls at the same time share one attempt, so two scans never make two accounts.
+ * sign-in; else a new anonymous account. Only called when a scan is sent (or My Plants finishes
+ * pending scans), never at app start. Calls at the same time share one attempt, so two scans never
+ * make two accounts, and a scan never overtakes a sign-in the user started.
  */
 export function ensureScanSession(): Promise<Result<SessionUser>> {
   ensuring ??= (async () => {
     const supabase = client();
     if (!supabase) return { ok: false, error: 'not_configured' } as const;
-    const current = await getCurrentUser();
+    const current = await accountForScan();
     if (!current.ok || current.value) return current as Result<SessionUser>;
 
     const stash = readStash();
     if (stash) {
-      const restored = await timed(setSessionFromAuth(supabase.auth.setSession(stash)));
+      const restored = await timed(commitSignIn(supabase.auth.setSession(stash)));
       if (restored.ok) {
         dropStash();
         return restored;
       }
       if (isTransient(restored.error)) return restored;
       dropStash();
-      // The restore can take a while: if someone signed in meanwhile, scan with that account. A new
-      // anonymous sign-up begun now would be the newest sign-in and replace it.
-      const now = await getCurrentUser();
+      // The restore can take a while: someone may have signed in, or begun to, meanwhile.
+      const now = await accountForScan();
       if (!now.ok || now.value) return now as Result<SessionUser>;
     }
-    return timed(setSessionFromAuth(supabase.auth.signInAnonymously()));
+    return timed(commitSignIn(supabase.auth.signInAnonymously()));
   })().finally(() => {
     ensuring = null;
   });
@@ -555,6 +588,7 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
 /** Tests only. */
 export function resetSessionForTests(): void {
   ensuring = null;
+  userSignIns.clear();
   subscription?.unsubscribe();
   subscription = null;
   listeners.clear();

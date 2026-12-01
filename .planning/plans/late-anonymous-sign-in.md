@@ -50,6 +50,7 @@ Gate review option Q6. Nothing is parked and there is no pending counter.
 - **The same account signing in twice at once** (code resent, verified twice): the older sign-in's tokens may be kept, because both pass as "current account" writes. Both are valid sessions of the same user. Mark this with a `ponytail:` comment.
 - **A superseded stash restore with a dead refresh token,** at a moment when the current account's stored access token has also expired: supabase-js's own failure path removes the stored session, and the user is signed out (`session_expired`). This needs a sign-in that is over an hour old at the moment of the race. Accepted; listed in the break-test report.
 - **A sign-out supersedes a restore whose refresh then fails non-retryably.** Storage is empty, so supabase-js runs `_removeSession`. Its `SIGNED_OUT` is harmless (`currentUserId` is already null), but it also runs `removeAllPKCEVerifiers`, which would break a Google/Apple PKCE sign-in started after the sign-out. Not reachable today: only `verifyOtp` is wired. Revisit when OAuth ships.
+- **The anonymous account refreshes after an email sign-in commits, while the verify was in flight.** supabase-js's own commit guard discards that refresh, so the stash keeps tokens the server has already rotated. The next restore then fails and makes a new anonymous account. Needs the hourly refresh to land in that window; the before-commit case is fixed (the stash is taken at commit). Code review round 1, #2.
 - **The app killed between our write and the announce** (same tick): the next start restores the stored session silently, with no `signed_in`, as for any restored session.
 
 ## Components
@@ -181,3 +182,15 @@ Data layer: N/A (no DB). Business logic: tasks 3–8. Integration: the real supa
 - [x] Every spec edge case maps to a test
 
 **Result: PASSED**
+
+---
+
+## Build notes (deviations found while building)
+
+- **A stash restore that fails after an email sign-in** fell back to a new anonymous sign-up. Being the newest sign-in, it replaced the email account. `ensureScanSession` now checks again before signing up. Test: "a stash restore that fails after an email sign-in".
+- **Code review round 1, #1: a scan nobody tapped overtook the user's own sign-in.** `finishPendingScans` runs on every focus of the My Plants tab and goes through `ensureScanSession`. A scan that started an anonymous sign-up or stash restore while an email verify was still answering became the newest sign-in, and the user's code was spent for nothing.
+  - **Fix:** `setSessionFromAuth` tracks the sign-ins the user started. Scans (`commitSignIn` directly) wait for those to finish, at most `SESSION_TIMEOUT_MS`, then answer `offline`.
+  - **Property test:** checks that no scan sign-in starts while an email sign-in is answering. Starts half its runs with a stashed anonymous account and asserts that restores, overlapping email sign-ins and waiting scans are all reached.
+  - This corrects the plan-review note that scans only start from the camera.
+- **Code review round 1, #2: the stash is taken when the sign-in commits,** not when it begins.
+

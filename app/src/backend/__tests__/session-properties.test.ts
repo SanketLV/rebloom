@@ -8,14 +8,19 @@
 // a refresh never changes the account. Kept out of the generator (covered by example tests in
 // session.test.ts): offline answers (supabase-js retries them on timers) and a refused stash
 // restore (supabase-js may then remove the stored session: the plan's known limit).
+// Also checked: a scan never starts a sign-in while the user's own email sign-in is answering
+// (code review round 1, #1). Every `/token` request here is a refresh of the current account:
+// no time passes, so a stash never expires and its restore goes through `GET /user`. A test that
+// advances the clock must count an expired-stash restore (`/token`) as a start.
 
 import * as fc from 'fast-check';
 import { AppState } from 'react-native';
 
-import { FakeAuthServer, type HeldAnswer } from '@/testing/fakeAuthServer';
+import { FakeAuthServer, fakeSession, type HeldAnswer } from '@/testing/fakeAuthServer';
 import { fakeLocalStorage } from '@/testing/fakeLocalStorage';
 
 import {
+  ANON_STASH_KEY,
   ensureScanSession,
   onSessionChange,
   resetSessionForTests,
@@ -24,6 +29,9 @@ import {
   type SessionEvent,
 } from '../session';
 import { getSupabase, SESSION_STORAGE_KEY } from '../supabase';
+
+// How often the runs reach the cases that matter; asserted after the property.
+const reached = { restores: 0, overlappingEmails: 0, scansWaited: 0 };
 
 type Kind = 'verify' | 'signup' | 'user' | 'refresh';
 type Held = { kind: Kind; userId: string; start: number | null; release: (ok: boolean) => void };
@@ -59,12 +67,17 @@ const tokenUser = (authorization: string | null) =>
   JSON.parse(Buffer.from((authorization ?? '').replace(/^Bearer\s+/i, '').split('.')[1], 'base64url').toString())
     .sub as string;
 
-async function run(ops: Op[]) {
+async function run(ops: Op[], startStashed: boolean) {
   resetSessionForTests();
   fakeLocalStorage.clear();
   process.env.EXPO_PUBLIC_SUPABASE_URL = 'https://abc.supabase.co';
   process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_test';
   const server = new FakeAuthServer();
+  // Half the runs start where a guest signed in with email and then out: an anonymous account is
+  // stashed, so the first scan restores it (reached rarely from a blank start).
+  if (startStashed) {
+    fakeLocalStorage.setItem(ANON_STASH_KEY, JSON.stringify(fakeSession({ userId: 'anon-0', anonymous: true })));
+  }
 
   // The model.
   let starts = 0;
@@ -74,6 +87,7 @@ async function run(ops: Op[]) {
   const held: Held[] = [];
   const verifyUsers: string[] = [];
   let anonCount = 0;
+  let pendingEmails = 0;
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -105,9 +119,17 @@ async function run(ops: Op[]) {
       userId = token.replace(/^refresh-/, '');
       answer = { session: userId.startsWith('anon-') ? { userId, anonymous: true } : { userId, email: emailOf(userId) } };
     }
+    if (kind === 'signup' || kind === 'user') {
+      // A scan's sign-in never starts while an email sign-in is still answering.
+      expect({ scanStartedOverEmail: pendingEmails > 0 }).toEqual({ scanStartedOverEmail: false });
+      if (kind === 'user') reached.restores += 1;
+    }
+    if (kind === 'verify' && pendingEmails > 1) reached.overlappingEmails += 1;
     // A sign-in request is a start, in the order it arrives.
     const start = kind === 'refresh' ? null : (latest = starts += 1);
-    const ok = await new Promise<boolean>((release) => held.push({ kind, userId, start, release }));
+    const answeredOk = await new Promise<boolean>((release) => held.push({ kind, userId, start, release }));
+    // A refused stash restore is the known limit: kept out (see the header).
+    const ok = answeredOk || kind === 'user';
     const handle = server.holdNext(kind, ok ? answer : { ...answer, mode: 'rejected' });
     handle.release();
     if (ok && start !== null && start === latest) expected = userId;
@@ -138,15 +160,20 @@ async function run(ops: Op[]) {
 
   for (const step of ops) {
     switch (step.t) {
-      case 'scan':
-        trace.push('scan');
-        void ensureScanSession();
-        break;
       case 'email': {
         trace.push(`email(${step.user})`);
         verifyUsers.push(step.user);
         const client = getSupabase()!;
-        void setSessionFromAuth(client.auth.verifyOtp({ email: emailOf(step.user), token: '1', type: 'email' }));
+        pendingEmails += 1;
+        void setSessionFromAuth(
+          client.auth.verifyOtp({ email: emailOf(step.user), token: '1', type: 'email' }),
+        ).finally(() => (pendingEmails -= 1));
+        break;
+      }
+      case 'scan': {
+        trace.push('scan');
+        if (pendingEmails > 0) reached.scansWaited += 1;
+        void ensureScanSession();
         break;
       }
       case 'signOut':
@@ -191,5 +218,9 @@ afterEach(() => {
 });
 
 test('whatever the order of sign-ins, sign-outs, refreshes and answers, the newest start decides the account', async () => {
-  await fc.assert(fc.asyncProperty(fc.array(op, { maxLength: 20 }), run), { numRuns: 200 });
+  await fc.assert(fc.asyncProperty(fc.array(op, { maxLength: 20 }), fc.boolean(), run), { numRuns: 200 });
+  // The runs must actually reach the races, not only the easy orders.
+  expect(reached.restores).toBeGreaterThanOrEqual(5);
+  expect(reached.overlappingEmails).toBeGreaterThanOrEqual(5);
+  expect(reached.scansWaited).toBeGreaterThanOrEqual(5);
 }, 240_000);

@@ -857,13 +857,78 @@ describe('late sign-ins (real client)', () => {
     expect(events).toEqual([{ type: 'signed_in', user: expect.objectContaining({ id: EMAIL }) }]);
   });
 
+  // Code review round 1, #1: a scan nobody tapped (My Plants finishing pending scans on focus)
+  // must not start a sign-in while the user's own email sign-in is still answering: it would be
+  // the newest and win, and the user's code would be spent for nothing.
+  test('a scan while an email sign-in is answering waits for it, then uses that account', async () => {
+    const events = listen();
+    const verify = server.holdNext('verify', { session: emailSession });
+    const email = signInByEmail();
+    await until(verify.arrived);
+
+    const scan = ensureScanSession();
+    await flush();
+    expect(server.callsTo('/auth/v1/signup')).toBe(0);
+
+    verify.release();
+    expect(await email).toMatchObject({ ok: true, value: { id: EMAIL } });
+    expect(await scan).toMatchObject({ ok: true, value: { id: EMAIL } });
+    expect(server.callsTo('/auth/v1/signup')).toBe(0);
+    expect(storedUserId()).toBe(EMAIL);
+    expect(events).toEqual([{ type: 'signed_in', user: expect.objectContaining({ id: EMAIL }) }]);
+  });
+
+  test('a scan whose stash restore fails while an email sign-in is answering: the email sign-in still wins', async () => {
+    await stashAnonymous(-60);
+    const refresh = server.holdNext('refresh', { mode: 'rejected' });
+    const scan = ensureScanSession();
+    await until(refresh.arrived);
+    const verify = server.holdNext('verify', { session: emailSession });
+    const email = signInByEmail();
+    await until(verify.arrived);
+
+    refresh.release();
+    await flush();
+    expect(server.callsTo('/auth/v1/signup')).toBe(0);
+    verify.release();
+    expect(await email).toMatchObject({ ok: true, value: { id: EMAIL } });
+    expect(await scan).toMatchObject({ ok: true, value: { id: EMAIL } });
+    expect(storedUserId()).toBe(EMAIL);
+  });
+
+  test('a scan waits at most SESSION_TIMEOUT_MS for an email sign-in that never answers: offline, no sign-in', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+    const verify = server.holdNext('verify', { session: emailSession });
+    void signInByEmail();
+    for (let i = 0; i < 20 && !verify.arrived(); i += 1) await jest.advanceTimersByTimeAsync(0);
+    const scan = ensureScanSession();
+    await jest.advanceTimersByTimeAsync(SESSION_TIMEOUT_MS);
+    expect(await scan).toEqual({ ok: false, error: 'offline' });
+    expect(server.callsTo('/auth/v1/signup')).toBe(0);
+  });
+
+  // Code review round 1, #2: the stash is taken when the email sign-in commits, so it holds the
+  // anonymous account's latest tokens even if that account refreshed while the code was checked.
+  test('the stash holds the tokens the anonymous account had when the email sign-in committed', async () => {
+    storeSession({ userId: 'old-anon', anonymous: true, refreshToken: 'refresh-old-anon' });
+    const verify = server.holdNext('verify', { session: emailSession });
+    const email = signInByEmail();
+    await until(verify.arrived);
+    // The anonymous account refreshes meanwhile (the gate lets the current account through).
+    const storage = (getSupabase()!.auth as unknown as { storage: Storage }).storage;
+    storage.setItem(STORAGE_KEY, JSON.stringify(fakeSession({ userId: 'old-anon', anonymous: true, refreshToken: 'rotated' })));
+    verify.release();
+    expect((await email).ok).toBe(true);
+    expect(stashed()).toMatchObject({ refresh_token: 'rotated', user: { id: 'old-anon' } });
+  });
+
   // A new client over the same storage: what the next app start sees.
   async function restartApp() {
     resetSessionForTests();
     return getCurrentUser();
   }
 
-  test('a restart after a late anonymous answer and after a late stash restore: the email account', async () => {
+  test('a restart after a late anonymous answer: the email account', async () => {
     const signup = server.holdNext('signup');
     const scan = ensureScanSession();
     await until(signup.arrived);
@@ -872,7 +937,9 @@ describe('late sign-ins (real client)', () => {
     expect(await scan).toEqual({ ok: false, error: 'unknown' });
     expect(await restartApp()).toMatchObject({ ok: true, value: { id: EMAIL } });
     expect(fakeLocalStorage.getItem(`${STORAGE_KEY}-user`)).toBeNull();
+  });
 
+  test('a restart after a late stash restore: the email account', async () => {
     await stashAnonymous(-60);
     const refresh = server.holdNext('refresh', { session: { userId: 'old-anon', anonymous: true } });
     const restore = ensureScanSession();
