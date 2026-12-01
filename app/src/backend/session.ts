@@ -540,6 +540,10 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
       }
       if (isTransient(restored.error)) return restored;
       dropStash();
+      // The restore can take a while: if someone signed in meanwhile, scan with that account. A new
+      // anonymous sign-up begun now would be the newest sign-in and replace it.
+      const now = await getCurrentUser();
+      if (!now.ok || now.value) return now as Result<SessionUser>;
     }
     return timed(setSessionFromAuth(supabase.auth.signInAnonymously()));
   })().finally(() => {

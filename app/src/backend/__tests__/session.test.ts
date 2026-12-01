@@ -840,4 +840,127 @@ describe('late sign-ins (real client)', () => {
     expect(fakeLocalStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(events.some((e) => e.type === 'signed_in')).toBe(false);
   });
+
+  test('a stash restore that fails after an email sign-in: the scan uses the email account, no new anonymous one', async () => {
+    await stashAnonymous(-60);
+    const events = listen();
+    const refresh = server.holdNext('refresh', { mode: 'rejected' });
+    const scan = ensureScanSession();
+    await until(refresh.arrived);
+    expect((await signInByEmail()).ok).toBe(true);
+
+    refresh.release();
+    expect(await scan).toMatchObject({ ok: true, value: { id: EMAIL } });
+    await flush();
+    expect(server.callsTo('/auth/v1/signup')).toBe(0);
+    expect(storedUserId()).toBe(EMAIL);
+    expect(events).toEqual([{ type: 'signed_in', user: expect.objectContaining({ id: EMAIL }) }]);
+  });
+
+  // A new client over the same storage: what the next app start sees.
+  async function restartApp() {
+    resetSessionForTests();
+    return getCurrentUser();
+  }
+
+  test('a restart after a late anonymous answer and after a late stash restore: the email account', async () => {
+    const signup = server.holdNext('signup');
+    const scan = ensureScanSession();
+    await until(signup.arrived);
+    expect((await signInByEmail()).ok).toBe(true);
+    signup.release();
+    expect(await scan).toEqual({ ok: false, error: 'unknown' });
+    expect(await restartApp()).toMatchObject({ ok: true, value: { id: EMAIL } });
+    expect(fakeLocalStorage.getItem(`${STORAGE_KEY}-user`)).toBeNull();
+
+    await stashAnonymous(-60);
+    const refresh = server.holdNext('refresh', { session: { userId: 'old-anon', anonymous: true } });
+    const restore = ensureScanSession();
+    await until(refresh.arrived);
+    expect((await signInByEmail()).ok).toBe(true);
+    refresh.release();
+    expect(await restore).toEqual({ ok: false, error: 'unknown' });
+    expect(await restartApp()).toMatchObject({ ok: true, value: { id: EMAIL } });
+  });
+
+  test('a restart after a late answer that a sign-out overtook: signed out', async () => {
+    const verify = server.holdNext('verify', { session: emailSession });
+    const email = signInByEmail();
+    await until(verify.arrived);
+    await signOut();
+    verify.release();
+    await email;
+    expect(await restartApp()).toEqual({ ok: true, value: null });
+  });
+
+  test('a refresh of the current account while a sign-in is held is saved and heard', async () => {
+    storeSession({ userId: EMAIL, email: 'kim@example.com', expiresIn: -60 });
+    const events = listen();
+    const verify = server.holdNext('verify', { session: { userId: 'u-other', email: 'lee@example.com' } });
+    const other = signInByEmail();
+    await until(verify.arrived);
+
+    server.refreshOptions = { ...emailSession, refreshToken: 'rotated-email' };
+    expect(await getCurrentUser()).toMatchObject({ ok: true, value: { id: EMAIL } });
+    expect(JSON.parse(fakeLocalStorage.getItem(STORAGE_KEY)!).refresh_token).toBe('rotated-email');
+    expect(events).toContainEqual({ type: 'refreshed', user: expect.objectContaining({ id: EMAIL }) });
+
+    // The held sign-in is still the newest: it wins when it answers.
+    verify.release();
+    expect(await other).toMatchObject({ ok: true, value: { id: 'u-other' } });
+    expect(storedUserId()).toBe('u-other');
+  });
+
+  test("supabase-js may save only the current account's session, never another or an unreadable one", async () => {
+    storeSession({ userId: EMAIL });
+    expect(await getCurrentUser()).toMatchObject({ ok: true, value: { id: EMAIL } });
+    const storage = (getSupabase()!.auth as unknown as { storage: Storage }).storage;
+    const before = fakeLocalStorage.getItem(STORAGE_KEY);
+
+    expect(() => storage.setItem(STORAGE_KEY, 'not json')).not.toThrow();
+    storage.setItem(STORAGE_KEY, JSON.stringify({ access_token: 'x' }));
+    storage.setItem(STORAGE_KEY, JSON.stringify(fakeSession({ userId: 'u-stranger' })));
+    expect(fakeLocalStorage.getItem(STORAGE_KEY)).toBe(before);
+
+    const refreshed = JSON.stringify(fakeSession({ userId: EMAIL, refreshToken: 'rotated' }));
+    storage.setItem(STORAGE_KEY, refreshed);
+    expect(fakeLocalStorage.getItem(STORAGE_KEY)).toBe(refreshed);
+  });
+
+  test('the winning sign-in fails to store: unknown, nothing announced, still signed out', async () => {
+    const events = listen();
+    const setItem = fakeLocalStorage.setItem.bind(fakeLocalStorage);
+    jest.spyOn(fakeLocalStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (key === STORAGE_KEY) throw new Error('disk full');
+      setItem(key, value);
+    });
+    expect(await signInByEmail()).toEqual({ ok: false, error: 'unknown' });
+    expect(events).toEqual([]);
+    expect(fakeLocalStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  // Known limit (plan, "Known limits"): pinned so a change in supabase-js shows up here. A stash
+  // restore that was overtaken and whose refresh is then refused, while the current account's
+  // access token has also expired: supabase-js's own failure path removes the stored session.
+  test('known limit: an overtaken restore whose refresh is refused while the current token has expired', async () => {
+    await stashAnonymous(-60);
+    const events = listen();
+    const refresh = server.holdNext('refresh', { mode: 'rejected' });
+    const restore = ensureScanSession();
+    await until(refresh.arrived);
+    server.sessionOptions = { ...emailSession, expiresIn: -60 };
+    const client = getSupabase()!;
+    expect(
+      (await setSessionFromAuth(client.auth.verifyOtp({ email: 'kim@example.com', token: '1', type: 'email' }))).ok,
+    ).toBe(true);
+
+    refresh.release();
+    // The email session is gone (signed out as expired); the scan then goes on as a guest.
+    expect(await restore).toMatchObject({ ok: true, value: { isAnonymous: true } });
+    expect(events.map((e) => (e.type === 'signed_out' ? `out:${e.reason}` : e.type))).toEqual([
+      'signed_in',
+      'out:session_expired',
+      'signed_in',
+    ]);
+  });
 });
