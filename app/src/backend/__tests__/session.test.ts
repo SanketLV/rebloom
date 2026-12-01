@@ -49,7 +49,7 @@ afterEach(() => {
 
 describe('overlapping sign-ins', () => {
   // CodeRabbit: A's sign-in answering late (beyond our timeout) mustn't flip the account back
-  // after B signed in. A sign-out in between still lets the late verify land (deliberate).
+  // after B signed in. A sign-out in between drops it too (late-anonymous-sign-in spec, R9).
   test('a newer sign-in supersedes an older one that answers late', async () => {
     let releaseOld: (result: unknown) => void = () => {};
     const oldAuth = new Promise((resolve) => (releaseOld = resolve));
@@ -665,6 +665,7 @@ describe('ensureScanSession (anonymous scanning)', () => {
 // be stored or announced. These drive the real supabase-js client: it saves a session before the
 // call returns, so a test that hands setSessionFromAuth a made-up promise can't see the bug.
 describe('late sign-ins (real client)', () => {
+  const ANON_ID = '00000000-0000-4000-8000-0000000000a0';
   const EMAIL = 'u-email';
   const emailSession = { userId: EMAIL, email: 'kim@example.com' };
   const storedUserId = () => JSON.parse(fakeLocalStorage.getItem(STORAGE_KEY) ?? 'null')?.user?.id ?? null;
@@ -713,9 +714,19 @@ describe('late sign-ins (real client)', () => {
     expect(await scan).toEqual({ ok: false, error: 'offline' });
 
     expect(await signInByEmail()).toMatchObject({ ok: true, value: { id: EMAIL } });
+    // Wait until supabase-js itself has handled the late answer (its SIGNED_IN for the anonymous
+    // account), so the checks below see what it did, not a moment before it.
+    let lateAnswerHandled = false;
+    const watch = getSupabase()!.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN' && session?.user.id === ANON_ID) lateAnswerHandled = true;
+    });
     signup.release();
-    await jest.advanceTimersByTimeAsync(0);
-    await jest.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 50 && !lateAnswerHandled; i += 1) {
+      await jest.advanceTimersByTimeAsync(0);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    watch.data.subscription.unsubscribe();
+    expect(lateAnswerHandled).toBe(true);
 
     expect(storedUserId()).toBe(EMAIL);
     expect(await getCurrentUser()).toMatchObject({ ok: true, value: { id: EMAIL, isAnonymous: false } });
@@ -726,7 +737,8 @@ describe('late sign-ins (real client)', () => {
     expect(await getCurrentUser()).toMatchObject({ ok: true, value: { id: EMAIL } });
     const refreshes = server.calls.filter((c) => c.path === '/auth/v1/token?grant_type=refresh_token');
     for (const call of refreshes) expect(call.body).toEqual({ refresh_token: `refresh-${EMAIL}` });
-    expect(events).toHaveLength(1);
+    // The email account's own refreshes are heard; nothing about any other account, no sign-out.
+    for (const event of events) expect(event).toMatchObject({ user: { id: EMAIL } });
   });
 
   test('the late anonymous answer lands before the email answer: email wins, anonymous never announced', async () => {

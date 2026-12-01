@@ -21,6 +21,7 @@ import {
   getSupabase,
   resetSupabaseForTests,
   SESSION_STORAGE_KEY,
+  setSessionWriteGate,
 } from './supabase';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: BackendError };
@@ -141,19 +142,37 @@ function handleAuthChange(event: AuthChangeEvent, session: Session | null) {
   if (!session) return;
   const user = toUser(session);
   if (currentUserId === undefined) {
-    // supabase-js restoring the stored session as the client starts: not a new sign-in.
+    // supabase-js restoring the stored session as the client starts: not a new sign-in. Only the
+    // stored account can be restored; anything else is a sign-in that answered late.
+    if (user.id !== signedInUserId()) return;
     currentUserId = user.id;
     if (event === 'TOKEN_REFRESHED') emit({ type: 'refreshed', user });
     return;
   }
-  if (currentUserId !== user.id) return noteSignedIn(user);
+  // Another account: a sign-in, which setSessionFromAuth announces once it has stored it, or one
+  // that a newer sign-in overtook (its SIGNED_IN, or TOKEN_REFRESHED when it restored an expired
+  // stash). Never a reason to switch accounts here.
+  if (currentUserId !== user.id) return;
   if (event === 'TOKEN_REFRESHED') emit({ type: 'refreshed', user });
+}
+
+/**
+ * The write gate for supabase-js's own session saves: only the account already on the phone
+ * (a token refresh). A new account is stored by setSessionFromAuth, and only if no newer sign-in
+ * or sign-out came first; a save that answered late is refused here, before it reaches storage.
+ */
+function acceptsSessionWrite(value: string): boolean {
+  const id = sessionUserId(value);
+  if (id === null) return false;
+  const current = currentUserId === undefined ? signedInUserId() : currentUserId;
+  return id === current;
 }
 
 /** The client with our auth listener attached, or null when the backend isn't configured. */
 function client(): SupabaseClient | null {
   const supabase = getSupabase();
   if (supabase && !subscription) {
+    setSessionWriteGate(acceptsSessionWrite);
     // Never call other auth methods inside this callback (supabase-js holds a lock while it runs).
     subscription = supabase.auth.onAuthStateChange(handleAuthChange).data.subscription;
   }
@@ -215,8 +234,10 @@ export function onSessionChange(listener: SessionListener): () => void {
  * itself (`setSessionFromAuth(supabase.auth.verifyOtp(...))`): supabase-js throws, rather than
  * returning an error, when the session can't be stored, and that becomes `unknown` here.
  *
- * A sign-in that answers late only lands if no newer sign-in has begun meanwhile (a sign-out in
- * between doesn't count — that late verify still signing in is deliberate).
+ * A sign-in that answers late only lands if no newer sign-in and no sign-out came in between
+ * (late-anonymous-sign-in spec: sign-out wins). Only the winner is stored, here: supabase-js's own
+ * save of a new account is refused by the write gate, so an overtaken sign-in never reaches
+ * storage, and nothing is announced that isn't stored.
  */
 export async function setSessionFromAuth(
   pending: AuthResult | Promise<AuthResult>,
@@ -225,28 +246,30 @@ export async function setSessionFromAuth(
     Promise.resolve(pending).catch(() => {});
     return { ok: false, error: 'not_configured' };
   }
-  // A sign-in is starting: let its session through (set before awaiting, so the SIGNED_IN that
-  // supabase-js sends during the call isn't taken for the old session coming back).
   const generation = ++signInSequence;
   stashAnonymousSession();
-  const wasBlocked = blockedUntilSignIn;
-  setBlocked(false);
-  const fail = (error: BackendError): Result<SessionUser> => {
-    setBlocked(wasBlocked);
-    return { ok: false, error };
-  };
   let result: AuthResult;
   try {
     result = await pending;
   } catch (error) {
-    return fail(toBackendError(error));
+    return { ok: false, error: toBackendError(error) };
   }
-  if (result.error) return fail(toBackendError(result.error));
+  if (result.error) return { ok: false, error: toBackendError(result.error) };
   const session = result.data?.session;
-  if (!session) return fail('unknown');
-  // Superseded: a newer sign-in began while this one was answering late.
-  if (generation !== signInSequence) return { ok: false, error: 'unknown' };
-  // supabase-js has already stored it; tell listeners now (its own SIGNED_IN is then a no-op).
+  if (!session) return { ok: false, error: 'unknown' };
+  // Superseded: a newer sign-in, or a sign-out, came while this one was answering late.
+  if (generation !== signInSequence) {
+    keepRotatedStash(session);
+    return { ok: false, error: 'unknown' };
+  }
+  // ponytail: two overlapping sign-ins to the same account both pass the gate as refreshes, so the
+  // older one's tokens may be the ones left stored. Same user either way; fine unless that matters.
+  try {
+    globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    return { ok: false, error: 'unknown' };
+  }
+  setBlocked(false);
   const user = toUser(session);
   noteSignedIn(user);
   return { ok: true, value: user };
@@ -258,8 +281,16 @@ export async function setSessionFromAuth(
  */
 export function signedInUserId(): string | null {
   try {
-    const raw = globalThis.localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
+    return sessionUserId(globalThis.localStorage.getItem(SESSION_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/** The user id in a stored session blob (or the `-user` key's `{ user }`), or null. */
+function sessionUserId(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
     const parsed: unknown = JSON.parse(raw);
     const id = (parsed as { user?: { id?: unknown } } | null)?.user?.id;
     return typeof id === 'string' ? id : null;
@@ -397,6 +428,8 @@ export async function signOut(): Promise<Result<null>> {
     setBlocked(false);
     return { ok: false, error: 'unknown' };
   }
+  // Sign-out wins: a sign-in that began before it and answers later is dropped.
+  signInSequence += 1;
   signingOut = true;
   if (wasSignedIn) noteSignedOut();
   else currentUserId = null;
@@ -437,6 +470,19 @@ function stashAnonymousSession() {
     if (parsed?.user?.is_anonymous === true) globalThis.localStorage.setItem(ANON_STASH_KEY, raw);
   } catch {
     // nothing to stash
+  }
+}
+
+// A restore of the stash that a newer sign-in overtook may still have refreshed it: the server
+// rotated its refresh token, so the stash must hold the new tokens or the anonymous account (and
+// its free scans) is lost at the next restore. Never throws.
+function keepRotatedStash(session: Session) {
+  try {
+    if (session.user?.is_anonymous !== true) return;
+    if (sessionUserId(globalThis.localStorage.getItem(ANON_STASH_KEY)) !== session.user.id) return;
+    globalThis.localStorage.setItem(ANON_STASH_KEY, JSON.stringify(session));
+  } catch {
+    // the old tokens stay; the next restore may then fail and make a new anonymous account
   }
 }
 

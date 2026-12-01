@@ -35,7 +35,8 @@ export async function verifyEmailCode(email: string, code: string): Promise<Resu
   const supabase = getSupabase();
   if (!supabase) return { ok: false, error: 'not_configured' };
   // The time limit is on our answer, not on the sign-in: a verify that answers late still goes
-  // through setSessionFromAuth (which re-blocks only if it fails), so listeners hear signed_in.
+  // through setSessionFromAuth, so listeners hear signed_in, unless a sign-out or a newer sign-in
+  // came in between (late-anonymous-sign-in spec: then it's dropped).
   try {
     return await withTimeout(
       setSessionFromAuth(supabase.auth.verifyOtp({ email, token: code, type: 'email' })),
