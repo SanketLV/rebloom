@@ -660,3 +660,172 @@ describe('ensureScanSession (anonymous scanning)', () => {
     expect(await ensureScanSession()).toMatchObject({ ok: true, value: { id: 'old-anon', isAnonymous: true } });
   });
 });
+
+// late-anonymous-sign-in spec: a sign-in that a newer sign-in (or a sign-out) overtook must never
+// be stored or announced. These drive the real supabase-js client: it saves a session before the
+// call returns, so a test that hands setSessionFromAuth a made-up promise can't see the bug.
+describe('late sign-ins (real client)', () => {
+  const EMAIL = 'u-email';
+  const emailSession = { userId: EMAIL, email: 'kim@example.com' };
+  const storedUserId = () => JSON.parse(fakeLocalStorage.getItem(STORAGE_KEY) ?? 'null')?.user?.id ?? null;
+  const stashed = () => JSON.parse(fakeLocalStorage.getItem(ANON_STASH_KEY) ?? 'null');
+
+  const flush = async () => {
+    for (let i = 0; i < 300; i += 1) await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 300; i += 1) await Promise.resolve();
+  };
+  async function until(check: () => boolean) {
+    for (let i = 0; i < 20 && !check(); i += 1) await flush();
+    if (!check()) throw new Error('the held request never reached the server');
+  }
+
+  function signInByEmail() {
+    server.sessionOptions = emailSession;
+    const client = getSupabase()!;
+    return setSessionFromAuth(client.auth.verifyOtp({ email: 'kim@example.com', token: '123456', type: 'email' }));
+  }
+
+  function listen() {
+    const events: SessionEvent[] = [];
+    onSessionChange((event) => events.push(event));
+    return events;
+  }
+
+  // Stores an anonymous session, signs in with email (which stashes it), signs out: the next scan
+  // restores the stash.
+  async function stashAnonymous(expiresIn: number) {
+    storeSession({ userId: 'old-anon', anonymous: true, expiresIn, refreshToken: 'refresh-old-anon' });
+    expect((await signInByEmail()).ok).toBe(true);
+    expect((await signOut()).ok).toBe(true);
+    expect(stashed()?.user?.id).toBe('old-anon');
+  }
+
+  test('the reported bug: an anonymous sign-up the scan gave up on answers after an email sign-in', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const events = listen();
+    const signup = server.holdNext('signup');
+
+    const scan = ensureScanSession();
+    await jest.advanceTimersByTimeAsync(SESSION_TIMEOUT_MS);
+    expect(signup.arrived()).toBe(true);
+    expect(await scan).toEqual({ ok: false, error: 'offline' });
+
+    expect(await signInByEmail()).toMatchObject({ ok: true, value: { id: EMAIL } });
+    signup.release();
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(storedUserId()).toBe(EMAIL);
+    expect(await getCurrentUser()).toMatchObject({ ok: true, value: { id: EMAIL, isAnonymous: false } });
+    expect(events).toEqual([{ type: 'signed_in', user: expect.objectContaining({ id: EMAIL }) }]);
+
+    // Long after: still the email account, and only its tokens are ever refreshed.
+    await jest.advanceTimersByTimeAsync(2 * 3600 * 1000);
+    expect(await getCurrentUser()).toMatchObject({ ok: true, value: { id: EMAIL } });
+    const refreshes = server.calls.filter((c) => c.path === '/auth/v1/token?grant_type=refresh_token');
+    for (const call of refreshes) expect(call.body).toEqual({ refresh_token: `refresh-${EMAIL}` });
+    expect(events).toHaveLength(1);
+  });
+
+  test('the late anonymous answer lands before the email answer: email wins, anonymous never announced', async () => {
+    const events = listen();
+    const signup = server.holdNext('signup');
+    const scan = ensureScanSession();
+    await until(signup.arrived);
+    const verify = server.holdNext('verify', { session: emailSession });
+    const email = signInByEmail();
+    await until(verify.arrived);
+
+    signup.release();
+    expect(await scan).toEqual({ ok: false, error: 'unknown' });
+    await flush();
+    expect(events.some((e) => e.type === 'signed_in')).toBe(false);
+
+    verify.release();
+    expect(await email).toMatchObject({ ok: true, value: { id: EMAIL } });
+    expect(storedUserId()).toBe(EMAIL);
+    expect(events).toEqual([{ type: 'signed_in', user: expect.objectContaining({ id: EMAIL }) }]);
+  });
+
+  test.each(['email first', 'restore first'] as const)(
+    'a stash restore (valid token) that answers late, %s: email wins, the stash is kept',
+    async (order) => {
+      await stashAnonymous(3600);
+      const events = listen();
+      const user = server.holdNext('user');
+      const scan = ensureScanSession();
+      await until(user.arrived);
+      const verify = server.holdNext('verify', { session: emailSession });
+      const email = signInByEmail();
+      await until(verify.arrived);
+
+      if (order === 'restore first') {
+        user.release();
+        expect(await scan).toEqual({ ok: false, error: 'unknown' });
+        verify.release();
+        expect((await email).ok).toBe(true);
+      } else {
+        verify.release();
+        expect((await email).ok).toBe(true);
+        user.release();
+        expect(await scan).toEqual({ ok: false, error: 'unknown' });
+      }
+      await flush();
+
+      expect(storedUserId()).toBe(EMAIL);
+      expect(events).toEqual([{ type: 'signed_in', user: expect.objectContaining({ id: EMAIL }) }]);
+      expect(stashed()?.user?.id).toBe('old-anon');
+    },
+  );
+
+  test('a stash restore (expired token) that answers late: no account switch, the stash keeps the rotated tokens', async () => {
+    await stashAnonymous(-60);
+    const events = listen();
+    const refresh = server.holdNext('refresh', {
+      session: { userId: 'old-anon', anonymous: true, refreshToken: 'rotated-old-anon' },
+    });
+    const scan = ensureScanSession();
+    await until(refresh.arrived);
+    expect((await signInByEmail()).ok).toBe(true);
+
+    refresh.release();
+    expect(await scan).toEqual({ ok: false, error: 'unknown' });
+    await flush();
+
+    expect(storedUserId()).toBe(EMAIL);
+    expect(events).toEqual([{ type: 'signed_in', user: expect.objectContaining({ id: EMAIL }) }]);
+    // The server rotated the refresh token: keeping the old one would lose this anonymous account.
+    expect(stashed()).toMatchObject({ refresh_token: 'rotated-old-anon', user: { id: 'old-anon' } });
+  });
+
+  test('sign-out wins: a verify that answers after a sign-out is neither stored nor announced', async () => {
+    const events = listen();
+    const verify = server.holdNext('verify', { session: emailSession });
+    const email = signInByEmail();
+    await until(verify.arrived);
+    expect((await signOut()).ok).toBe(true);
+
+    verify.release();
+    expect(await email).toEqual({ ok: false, error: 'unknown' });
+    await flush();
+    expect(fakeLocalStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(events.some((e) => e.type === 'signed_in')).toBe(false);
+    expect(await getCurrentUser()).toEqual({ ok: true, value: null });
+  });
+
+  test('sign-out wins: an anonymous sign-up that answers after a sign-out is neither stored nor announced', async () => {
+    const events = listen();
+    const signup = server.holdNext('signup');
+    const scan = ensureScanSession();
+    await until(signup.arrived);
+    expect((await signOut()).ok).toBe(true);
+
+    signup.release();
+    expect(await scan).toEqual({ ok: false, error: 'unknown' });
+    await flush();
+    expect(fakeLocalStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(events.some((e) => e.type === 'signed_in')).toBe(false);
+  });
+});

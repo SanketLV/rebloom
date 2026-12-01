@@ -107,6 +107,13 @@ function failure(
   }
 }
 
+type HoldEndpoint = 'verify' | 'refresh' | 'logout' | 'delete' | 'signup' | 'user';
+
+/** What one held request answers with; anything left out comes from the server-wide settings. */
+export type HeldAnswer = { session?: FakeSessionOptions; mode?: Mode };
+export type HeldHandle = { release: () => void; arrived: () => boolean };
+type HeldRequest = { gate: Promise<void>; answer: HeldAnswer; arrived: boolean };
+
 export class FakeAuthServer {
   next: {
     verify: Mode;
@@ -142,15 +149,33 @@ export class FakeAuthServer {
     return this.calls.filter((c) => c.path === path).length;
   }
 
-  private holds: Partial<Record<'verify' | 'refresh' | 'logout' | 'delete', Promise<void>>> = {};
+  private holds: Partial<Record<HoldEndpoint, Promise<void>>> = {};
 
   /** Delays the next answers from an endpoint until the returned function is called. */
-  hold(endpoint: 'verify' | 'refresh' | 'logout' | 'delete'): () => void {
+  hold(endpoint: HoldEndpoint): () => void {
     let release = () => {};
     this.holds[endpoint] = new Promise<void>((resolve) => (release = resolve));
     return () => {
       delete this.holds[endpoint];
       release();
+    };
+  }
+
+  private queued: Partial<Record<HoldEndpoint, HeldRequest[]>> = {};
+
+  /**
+   * Holds only the next request to `endpoint`, on its own: several held requests can be released
+   * in any order. It answers with `answer` (a session and/or a mode) instead of the server-wide
+   * settings, so two held verifies can sign in two different users.
+   */
+  holdNext(endpoint: HoldEndpoint, answer: HeldAnswer = {}): HeldHandle {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const held: HeldRequest = { gate, answer, arrived: false };
+    (this.queued[endpoint] ??= []).push(held);
+    return {
+      release: () => release(),
+      arrived: () => held.arrived,
     };
   }
 
@@ -182,23 +207,37 @@ export class FakeAuthServer {
             ? 'logout'
             : path === '/functions/v1/delete-account'
               ? 'delete'
-              : null;
+              : path === '/auth/v1/signup'
+                ? 'signup'
+                : path === '/auth/v1/user' && method === 'GET'
+                  ? 'user'
+                  : null;
+    const held = endpoint ? this.queued[endpoint]?.shift() : undefined;
+    if (held) {
+      held.arrived = true;
+      await held.gate;
+    }
     if (endpoint && this.holds[endpoint]) await this.holds[endpoint];
+    const answer = held?.answer ?? {};
 
     if (path === '/auth/v1/verify') {
-      if (this.next.verify !== 'ok') return failure(this.next.verify, 'otp_expired');
-      return json(200, fakeSession(this.sessionOptions));
+      const mode = answer.mode ?? this.next.verify;
+      if (mode !== 'ok') return failure(mode, 'otp_expired');
+      return json(200, fakeSession(answer.session ?? this.sessionOptions));
     }
     if (path === '/auth/v1/token?grant_type=refresh_token') {
-      if (this.next.refresh !== 'ok') return failure(this.next.refresh, 'refresh_token_not_found');
-      return json(200, fakeSession(this.refreshOptions ?? this.sessionOptions));
+      const mode = answer.mode ?? this.next.refresh;
+      if (mode !== 'ok') return failure(mode, 'refresh_token_not_found');
+      return json(200, fakeSession(answer.session ?? this.refreshOptions ?? this.sessionOptions));
     }
     if (path === '/auth/v1/signup') {
-      if (this.next.signup !== 'ok') return failure(this.next.signup, 'otp_expired');
-      return json(200, fakeSession({ ...this.anonymousOptions, anonymous: true }));
+      const mode = answer.mode ?? this.next.signup;
+      if (mode !== 'ok') return failure(mode, 'otp_expired');
+      return json(200, fakeSession({ ...(answer.session ?? this.anonymousOptions), anonymous: true }));
     }
     if (path === '/auth/v1/user' && method === 'GET') {
-      if (this.next.user !== 'ok') return failure(this.next.user, 'session_not_found');
+      const mode = answer.mode ?? this.next.user;
+      if (mode !== 'ok') return failure(mode, 'session_not_found');
       // The user the bearer token was made for.
       const token = headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ?? '';
       try {
