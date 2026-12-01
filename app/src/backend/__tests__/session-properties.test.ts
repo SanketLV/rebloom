@@ -7,7 +7,7 @@
 // sign-in that answers OK is stored only if nothing started after it; a failure changes nothing;
 // a refresh never changes the account. Kept out of the generator (covered by example tests in
 // session.test.ts): offline answers (supabase-js retries them on timers) and a refused stash
-// restore (supabase-js may then remove the stored session: the plan's known limit).
+// restore (supabase-js's _getUser then removes the stored session: plan, "Known limits").
 // Also checked: a scan never starts a sign-in while the user's own email sign-in is answering
 // (code review round 1, #1). Every `/token` request here is a refresh of the current account:
 // no time passes, so a stash never expires and its restore goes through `GET /user`. A test that
@@ -128,7 +128,8 @@ async function run(ops: Op[], startStashed: boolean) {
     // A sign-in request is a start, in the order it arrives.
     const start = kind === 'refresh' ? null : (latest = starts += 1);
     const answeredOk = await new Promise<boolean>((release) => held.push({ kind, userId, start, release }));
-    // A refused stash restore is the known limit: kept out (see the header).
+    // A refused stash restore is a known limit (plan, "Known limits": session_not_found on an
+    // overtaken restore): kept out here, pinned by an example test in session.test.ts.
     const ok = answeredOk || kind === 'user';
     const handle = server.holdNext(kind, ok ? answer : { ...answer, mode: 'rejected' });
     handle.release();

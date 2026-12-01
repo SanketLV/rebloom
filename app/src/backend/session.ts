@@ -242,10 +242,17 @@ export function onSessionChange(listener: SessionListener): () => void {
 export function setSessionFromAuth(
   pending: AuthResult | Promise<AuthResult>,
 ): Promise<Result<SessionUser>> {
-  // A sign-in the user started: scans wait for it instead of starting one that would overtake it.
+  // A sign-in the user started: scans wait for it instead of starting one that would overtake it,
+  // but only as long as the user waits for it (SESSION_TIMEOUT_MS, then "offline"). A request that
+  // never comes back must not block scanning until the app restarts.
   const run = commitSignIn(pending);
+  const forget = () => {
+    clearTimeout(timer);
+    userSignIns.delete(run);
+  };
+  const timer = setTimeout(forget, SESSION_TIMEOUT_MS);
   userSignIns.add(run);
-  void run.finally(() => userSignIns.delete(run));
+  void run.finally(forget).catch(() => {});
   return run;
 }
 

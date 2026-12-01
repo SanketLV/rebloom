@@ -905,6 +905,35 @@ describe('late sign-ins (real client)', () => {
     await jest.advanceTimersByTimeAsync(SESSION_TIMEOUT_MS);
     expect(await scan).toEqual({ ok: false, error: 'offline' });
     expect(server.callsTo('/auth/v1/signup')).toBe(0);
+
+    // Code review round 2, #1: after that, the sign-in no longer holds scans back (the user was
+    // already told it failed), or one stuck request would block scanning until a restart.
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const next = ensureScanSession();
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await next).toMatchObject({ ok: true, value: { isAnonymous: true } });
+    expect(server.callsTo('/auth/v1/signup')).toBe(1);
+  });
+
+  // Known limit (plan): a valid-token stash restore that an email sign-in overtook, answered with
+  // session_not_found (the anonymous session was revoked): supabase-js's _getUser removes the
+  // stored session, whatever its expiry. Pinned so a change in supabase-js shows up here.
+  test('known limit: an overtaken restore answered session_not_found removes the email session', async () => {
+    await stashAnonymous(3600);
+    const events = listen();
+    const user = server.holdNext('user', { mode: 'rejected' });
+    const restore = ensureScanSession();
+    await until(user.arrived);
+    expect((await signInByEmail()).ok).toBe(true);
+
+    user.release();
+    expect(await restore).toMatchObject({ ok: true, value: { isAnonymous: true } });
+    expect(events.map((e) => (e.type === 'signed_out' ? `out:${e.reason}` : e.type))).toEqual([
+      'signed_in',
+      'out:session_expired',
+      'signed_in',
+    ]);
   });
 
   // Code review round 1, #2: the stash is taken when the email sign-in commits, so it holds the
