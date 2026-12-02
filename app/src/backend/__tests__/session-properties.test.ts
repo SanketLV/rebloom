@@ -22,6 +22,7 @@ import { fakeLocalStorage } from '@/testing/fakeLocalStorage';
 import {
   ANON_STASH_KEY,
   ensureScanSession,
+  getCurrentUser,
   onSessionChange,
   resetSessionForTests,
   setSessionFromAuth,
@@ -224,4 +225,62 @@ test('whatever the order of sign-ins, sign-outs, refreshes and answers, the newe
   expect(reached.restores).toBeGreaterThanOrEqual(5);
   expect(reached.overlappingEmails).toBeGreaterThanOrEqual(5);
   expect(reached.scansWaited).toBeGreaterThanOrEqual(5);
+}, 240_000);
+
+// Swarm finding 1: started with an expired token, whatever the network does meanwhile, the account
+// ends up refreshed, saved and heard, and a sign-out is announced.
+type NetOp = { t: 'read' } | { t: 'offline' } | { t: 'online' } | { t: 'wait'; s: number };
+
+const netOp: fc.Arbitrary<NetOp> = fc.oneof(
+  fc.constant<NetOp>({ t: 'read' }),
+  fc.constant<NetOp>({ t: 'offline' }),
+  fc.constant<NetOp>({ t: 'online' }),
+  fc.record({ t: fc.constant('wait' as const), s: fc.integer({ min: 1, max: 60 }) }),
+);
+
+test('whatever the network does after a start with an expired token, the session is saved and heard', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  await fc.assert(
+    fc.asyncProperty(fc.boolean(), fc.array(netOp, { maxLength: 8 }), async (startOffline, ops) => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+      const pass = async (ms: number) => {
+        for (let t = 0; t <= ms; t += 1000) {
+          await jest.advanceTimersByTimeAsync(t === 0 ? 0 : 1000);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+      };
+      resetSessionForTests();
+      fakeLocalStorage.clear();
+      process.env.EXPO_PUBLIC_SUPABASE_URL = 'https://abc.supabase.co';
+      process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_test';
+      const server = new FakeAuthServer();
+      globalThis.fetch = server.fetch as unknown as typeof fetch;
+      const account = { userId: 'u-a', email: emailOf('u-a') };
+      fakeLocalStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(fakeSession({ ...account, expiresIn: -60, refreshToken: 'r1' })));
+      server.sessionOptions = { ...account, refreshToken: 'r2' };
+      server.next.refresh = startOffline ? 'offline' : 'ok';
+
+      const events: SessionEvent[] = [];
+      onSessionChange((event) => events.push(event));
+      for (const step of ops) {
+        if (step.t === 'read') void getCurrentUser();
+        if (step.t === 'offline') server.next.refresh = 'offline';
+        if (step.t === 'online') server.next.refresh = 'ok';
+        await pass(step.t === 'wait' ? step.s * 1000 : 0);
+        expect(storedUserId()).toBe('u-a');
+      }
+
+      server.next.refresh = 'ok';
+      await pass(70_000);
+      const read = getCurrentUser();
+      await pass(1000);
+      expect(await read).toMatchObject({ ok: true, value: { id: 'u-a' } });
+      expect(JSON.parse(fakeLocalStorage.getItem(SESSION_STORAGE_KEY)!).refresh_token).toBe('r2');
+      expect((await signOut()).ok).toBe(true);
+      expect(events.at(-1)).toEqual({ type: 'signed_out', reason: 'user' });
+      jest.useRealTimers();
+    }),
+    { numRuns: 200 },
+  );
 }, 240_000);

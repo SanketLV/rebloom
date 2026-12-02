@@ -196,3 +196,14 @@ Data layer: N/A (no DB). Business logic: tasks 3–8. Integration: the real supa
 - **Code review round 1, #2: the stash is taken when the sign-in commits,** not when it begins.
 - **Code review round 2, #1: a user sign-in stops holding scans back after `SESSION_TIMEOUT_MS`.** That is when the user is told "offline". Without this limit, a request that never came back blocked scanning until the app restarted.
 
+
+## Swarm fixes (2026-12-02)
+
+- Start-up with an expired token and no network: supabase-js reports `INITIAL_SESSION` with no session while one is stored. The stored account stays the current one, or the write gate refuses every later refresh.
+- `joinSignIn`: the same code entered again, or a scan retry, waits for the sign-in already in flight (until anything newer starts, at most 60 s).
+
+Still open, accepted for now:
+
+- Code A being checked, then a wrong code B, then A again: A is dropped (newest start wins, even when it fails).
+- (Also on develop) A scan after sign-out can pick up the old account's refresh that is still in flight; if it is refused, the anonymous stash is dropped.
+- (Also on develop) A stash with a malformed access token is never dropped, so signed-out scans keep failing. Needs a damaged or tampered stash.

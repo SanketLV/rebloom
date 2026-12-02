@@ -15,9 +15,11 @@ import {
   resetSessionForTests,
   SESSION_TIMEOUT_MS,
   setSessionFromAuth,
+  SIGN_IN_JOIN_LIMIT_MS,
   signOut,
   type SessionEvent,
 } from '../session';
+import { verifyEmailCode } from '../auth';
 import { getSupabase, SESSION_STORAGE_KEY as STORAGE_KEY } from '../supabase';
 
 let server: FakeAuthServer;
@@ -1058,5 +1060,137 @@ describe('late sign-ins (real client)', () => {
       'out:session_expired',
       'signed_in',
     ]);
+  });
+});
+
+// Adversarial swarm findings 1-3 (2026-12-02).
+describe('swarm findings', () => {
+  const email = { userId: 'u-email', email: 'kim@example.com' };
+  const stored = () => JSON.parse(fakeLocalStorage.getItem(STORAGE_KEY) ?? 'null');
+  const verify = () => verifyEmailCode('kim@example.com', '123456');
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  // Advances the fake clock in steps, so supabase-js's retry timers and answers all get a turn.
+  async function pass(ms: number) {
+    for (let t = 0; t <= ms; t += 500) {
+      await jest.advanceTimersByTimeAsync(t === 0 ? 0 : 500);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  test('offline start with an expired token: back online, the refresh is saved and heard, and sign-out is announced', async () => {
+    storeSession({ ...email, expiresIn: -60, refreshToken: 'r1' });
+    server.next.refresh = 'offline';
+    const events: SessionEvent[] = [];
+    onSessionChange((event) => events.push(event));
+    const first = getCurrentUser();
+    await pass(40_000);
+    expect(await first).toEqual({ ok: false, error: 'offline' });
+
+    server.next.refresh = 'ok';
+    server.sessionOptions = { ...email, refreshToken: 'r2' };
+    await pass(70_000);
+    const second = getCurrentUser();
+    await pass(1_000);
+    expect(await second).toMatchObject({ ok: true, value: { id: 'u-email' } });
+    expect(stored().refresh_token).toBe('r2');
+    expect(events).toContainEqual({ type: 'refreshed', user: expect.objectContaining({ id: 'u-email' }) });
+
+    expect((await signOut()).ok).toBe(true);
+    expect(events.at(-1)).toEqual({ type: 'signed_out', reason: 'user' });
+  });
+
+  test('the same code again while it is being checked joins that check', async () => {
+    const events: SessionEvent[] = [];
+    onSessionChange((event) => events.push(event));
+    const held = server.holdNext('verify', { session: email, mode: 'ok' });
+    server.next.verify = 'rejected'; // a second request would find the code spent
+    const first = verify();
+    await pass(0);
+    const again = verify();
+    await pass(0);
+    held.release();
+    await pass(0);
+
+    expect(await first).toMatchObject({ ok: true, value: { id: 'u-email' } });
+    expect(await again).toMatchObject({ ok: true, value: { id: 'u-email' } });
+    expect(server.callsTo('/auth/v1/verify')).toBe(1);
+    expect(events).toEqual([{ type: 'signed_in', user: expect.objectContaining({ id: 'u-email' }) }]);
+  });
+
+  test.each([
+    ['it answered', async (release: () => void) => release()],
+    ['a sign-out', async () => void (await signOut())],
+    ['the join limit', async () => pass(SIGN_IN_JOIN_LIMIT_MS)],
+  ])('the same code is checked again after %s', async (_name, end) => {
+    server.next.verify = 'rejected';
+    const held = server.holdNext('verify');
+    void verify();
+    await pass(0);
+    await end(held.release);
+    await pass(0);
+    void verify();
+    await pass(0);
+    expect(server.callsTo('/auth/v1/verify')).toBe(2);
+  });
+
+  test('another code is its own check', async () => {
+    server.holdNext('verify');
+    void verify();
+    await pass(0);
+    void verifyEmailCode('kim@example.com', '654321');
+    await pass(0);
+    expect(server.callsTo('/auth/v1/verify')).toBe(2);
+  });
+
+  test('scan retries on a slow network wait for the one sign-up in flight, which then lands', async () => {
+    const signup = server.holdNext('signup');
+    for (let i = 0; i < 3; i += 1) {
+      const scan = ensureScanSession();
+      await pass(SESSION_TIMEOUT_MS);
+      expect(await scan).toEqual({ ok: false, error: 'offline' });
+    }
+    const last = ensureScanSession();
+    await pass(0);
+    signup.release();
+    await pass(0);
+    expect(await last).toMatchObject({ ok: true, value: { isAnonymous: true } });
+    expect(server.callsTo('/auth/v1/signup')).toBe(1);
+    expect(stored().user.is_anonymous).toBe(true);
+  });
+
+  test('scan retries on a slow stash restore wait for it, then drop the stash', async () => {
+    fakeLocalStorage.setItem(ANON_STASH_KEY, JSON.stringify(fakeSession({ userId: 'old-anon', anonymous: true, expiresIn: -60 })));
+    const refresh = server.holdNext('refresh', { session: { userId: 'old-anon', anonymous: true } });
+    const first = ensureScanSession();
+    await pass(SESSION_TIMEOUT_MS);
+    expect(await first).toEqual({ ok: false, error: 'offline' });
+    const second = ensureScanSession();
+    await pass(0);
+    refresh.release();
+    await pass(0);
+    expect(await second).toMatchObject({ ok: true, value: { id: 'old-anon' } });
+    expect(server.callsTo('/auth/v1/token?grant_type=refresh_token')).toBe(1);
+    expect(server.callsTo('/auth/v1/signup')).toBe(0);
+    expect(fakeLocalStorage.getItem(ANON_STASH_KEY)).toBeNull();
+  });
+
+  test.each([
+    ['a sign-out', async () => void (await signOut())],
+    ['the join limit', async () => pass(SIGN_IN_JOIN_LIMIT_MS)],
+  ])('a scan starts a new sign-up after %s', async (_name, end) => {
+    server.holdNext('signup');
+    void ensureScanSession();
+    await pass(SESSION_TIMEOUT_MS);
+    await end();
+    const next = ensureScanSession();
+    await pass(0);
+    expect(await next).toMatchObject({ ok: true, value: { isAnonymous: true } });
+    expect(server.callsTo('/auth/v1/signup')).toBe(2);
   });
 });

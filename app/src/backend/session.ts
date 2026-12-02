@@ -136,7 +136,9 @@ function handleAuthChange(event: AuthChangeEvent, session: Session | null) {
   }
   if (event === 'SIGNED_OUT') return noteSignedOut();
   if (event === 'INITIAL_SESSION') {
-    if (currentUserId === undefined) currentUserId = session ? session.user.id : null;
+    // No session here can also mean the refresh at start-up failed (offline) with the session
+    // still stored: that account is still the current one.
+    if (currentUserId === undefined) currentUserId = session?.user.id ?? signedInUserId();
     return;
   }
   if (!session) return;
@@ -252,6 +254,33 @@ export function setSessionFromAuth(
   };
   const timer = setTimeout(forget, SESSION_TIMEOUT_MS);
   userSignIns.add(run);
+  void run.finally(forget).catch(() => {});
+  return run;
+}
+
+export const SIGN_IN_JOIN_LIMIT_MS = 60_000;
+const joinable = new Map<string, { run: Promise<Result<SessionUser>>; generation: number }>();
+
+/**
+ * Asking again for a sign-in that is still answering waits for it instead of starting another,
+ * which would overtake it. `start` must begin its sign-in at once. Forgotten when it answers,
+ * ignored once anything newer starts (or a sign-out), and dropped after SIGN_IN_JOIN_LIMIT_MS so
+ * a request that never answers can't hold its key until the app restarts.
+ */
+export function joinSignIn(
+  key: string,
+  start: () => Promise<Result<SessionUser>>,
+): Promise<Result<SessionUser>> {
+  const pending = joinable.get(key);
+  if (pending && pending.generation === signInSequence) return pending.run;
+  const run = start();
+  const attempt = { run, generation: signInSequence };
+  joinable.set(key, attempt);
+  const forget = () => {
+    clearTimeout(timer);
+    if (joinable.get(key) === attempt) joinable.delete(key);
+  };
+  const timer = setTimeout(forget, SIGN_IN_JOIN_LIMIT_MS);
   void run.finally(forget).catch(() => {});
   return run;
 }
@@ -541,6 +570,11 @@ async function timed(pending: Promise<Result<SessionUser>>): Promise<Result<Sess
 
 let ensuring: Promise<Result<SessionUser>> | null = null;
 
+// A scan's own sign-in (restore or anonymous sign-up). A retry waits for the one in flight: on a
+// network slower than the limit, a new one each time would mean none ever lands.
+const scanSignIn = (start: () => Promise<AuthResult>) =>
+  timed(joinSignIn('scan', () => commitSignIn(start())));
+
 /**
  * The account to scan with, or null when a scan may start its own sign-in now. If the user's own
  * sign-in is still answering, waits for it (at most SESSION_TIMEOUT_MS, then `offline`): a sign-in
@@ -574,7 +608,7 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
 
     const stash = readStash();
     if (stash) {
-      const restored = await timed(commitSignIn(supabase.auth.setSession(stash)));
+      const restored = await scanSignIn(() => supabase.auth.setSession(stash));
       if (restored.ok) {
         dropStash();
         return restored;
@@ -585,7 +619,7 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
       const now = await accountForScan();
       if (!now.ok || now.value) return now as Result<SessionUser>;
     }
-    return timed(commitSignIn(supabase.auth.signInAnonymously()));
+    return scanSignIn(() => supabase.auth.signInAnonymously());
   })().finally(() => {
     ensuring = null;
   });
@@ -596,6 +630,7 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
 export function resetSessionForTests(): void {
   ensuring = null;
   userSignIns.clear();
+  joinable.clear();
   subscription?.unsubscribe();
   subscription = null;
   listeners.clear();
