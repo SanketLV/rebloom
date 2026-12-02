@@ -3,7 +3,13 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { fakeLocalStorage } from '@/testing/fakeLocalStorage';
 
-import { getSupabase, resetSupabaseForTests } from '../supabase';
+import {
+  blockSessionWrites,
+  getSupabase,
+  resetSupabaseForTests,
+  SESSION_STORAGE_KEY,
+  setSessionWriteGate,
+} from '../supabase';
 
 jest.mock('@supabase/supabase-js', () => {
   const actual = jest.requireActual('@supabase/supabase-js');
@@ -154,5 +160,62 @@ describe('getSupabase', () => {
     resetSupabaseForTests();
     expect(removeListener).toHaveBeenCalledTimes(1);
     expect(getSupabase()).not.toBe(first);
+  });
+});
+
+// late-anonymous-sign-in spec R1, R6: supabase-js saves the session through our adapter, and the
+// gate session.ts installs decides which saves reach the phone.
+describe('session write gate', () => {
+  const storage = () => {
+    getSupabase();
+    return createClientMock.mock.calls[0][2]?.auth?.storage as Storage;
+  };
+
+  test('with no gate installed, session writes go through', () => {
+    storage().setItem(SESSION_STORAGE_KEY, 'a');
+    expect(fakeLocalStorage.getItem(SESSION_STORAGE_KEY)).toBe('a');
+  });
+
+  test('the gate decides for both session keys and is asked for nothing else', () => {
+    const gate = jest.fn(() => false);
+    setSessionWriteGate(gate);
+    const store = storage();
+    store.setItem(SESSION_STORAGE_KEY, 'refused');
+    store.setItem(`${SESSION_STORAGE_KEY}-user`, 'refused too');
+    store.setItem(`${SESSION_STORAGE_KEY}-code-verifier`, 'pkce');
+    expect(fakeLocalStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    expect(fakeLocalStorage.getItem(`${SESSION_STORAGE_KEY}-user`)).toBeNull();
+    expect(fakeLocalStorage.getItem(`${SESSION_STORAGE_KEY}-code-verifier`)).toBe('pkce');
+    expect(gate.mock.calls).toEqual([['refused'], ['refused too']]);
+
+    gate.mockReturnValue(true);
+    store.setItem(SESSION_STORAGE_KEY, 'passed');
+    expect(fakeLocalStorage.getItem(SESSION_STORAGE_KEY)).toBe('passed');
+  });
+
+  test('a gate that throws refuses the write and never throws into supabase-js', () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    setSessionWriteGate(() => {
+      throw new Error('boom');
+    });
+    expect(() => storage().setItem(SESSION_STORAGE_KEY, 'x')).not.toThrow();
+    expect(fakeLocalStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    expect(error).toHaveBeenCalled();
+  });
+
+  test('a sign-out block refuses before the gate is asked', () => {
+    const gate = jest.fn(() => true);
+    setSessionWriteGate(gate);
+    blockSessionWrites(true);
+    storage().setItem(SESSION_STORAGE_KEY, 'x');
+    expect(fakeLocalStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  test('reset removes the gate', () => {
+    setSessionWriteGate(() => false);
+    resetSupabaseForTests();
+    storage().setItem(SESSION_STORAGE_KEY, 'a');
+    expect(fakeLocalStorage.getItem(SESSION_STORAGE_KEY)).toBe('a');
   });
 });

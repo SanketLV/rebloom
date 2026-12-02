@@ -20,20 +20,43 @@ let sessionWritesBlocked = false;
 /**
  * While the user has signed out, supabase-js may not write the session back (a refresh it had in
  * flight would otherwise save it again, after signOut cleared it). PKCE verifiers still go through,
- * so a browser sign-in can start. session.ts lifts this when a sign-in begins.
+ * so a browser sign-in can start. session.ts lifts this when a sign-in is stored.
  */
 export function blockSessionWrites(blocked: boolean): void {
   sessionWritesBlocked = blocked;
 }
 
+type SessionWriteGate = (value: string) => boolean;
+let sessionWriteGate: SessionWriteGate | null = null;
+
+/**
+ * Decides which session saves from supabase-js reach the phone (late-anonymous-sign-in spec):
+ * session.ts lets through only the account already signed in, and stores a new account itself.
+ */
+export function setSessionWriteGate(gate: SessionWriteGate | null): void {
+  sessionWriteGate = gate;
+}
+
 const isSessionKey = (key: string) =>
   key === SESSION_STORAGE_KEY || key === `${SESSION_STORAGE_KEY}-user`;
 
-// What supabase-js reads and writes: the SQLite-backed localStorage, with the block above.
+function sessionWriteAllowed(value: string): boolean {
+  if (sessionWritesBlocked) return false;
+  if (!sessionWriteGate) return true;
+  try {
+    return sessionWriteGate(value);
+  } catch (error) {
+    // Refuse rather than throw into supabase-js: a refused save costs a sign-in, never an account.
+    console.error('[backend] the session write gate threw', error);
+    return false;
+  }
+}
+
+// What supabase-js reads and writes: the SQLite-backed localStorage, with the block and gate above.
 const sessionStorage = {
   getItem: (key: string) => globalThis.localStorage.getItem(key),
   setItem: (key: string, value: string) => {
-    if (sessionWritesBlocked && isSessionKey(key)) return;
+    if (isSessionKey(key) && !sessionWriteAllowed(value)) return;
     globalThis.localStorage.setItem(key, value);
   },
   removeItem: (key: string) => globalThis.localStorage.removeItem(key),
@@ -91,4 +114,5 @@ export function resetSupabaseForTests(): void {
   if (client) void client.auth.stopAutoRefresh();
   client = null;
   sessionWritesBlocked = false;
+  sessionWriteGate = null;
 }
