@@ -6,7 +6,7 @@ import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from '@s
 import { withTimeout } from '@/lib/async';
 
 import { toBackendError, type BackendError } from './errors';
-import { SESSION_TIMEOUT_MS, setSessionFromAuth, signedInUserId, signOut, type Result, type SessionUser } from './session';
+import { holdScans, joinSignIn, SESSION_TIMEOUT_MS, setSessionFromAuth, signedInUserId, signOut, type Result, type SessionUser } from './session';
 import { getSupabase } from './supabase';
 
 // Deleting can take longer than a sign-in call (the server removes the user's rows).
@@ -35,12 +35,17 @@ export async function verifyEmailCode(email: string, code: string): Promise<Resu
   const supabase = getSupabase();
   if (!supabase) return { ok: false, error: 'not_configured' };
   // The time limit is on our answer, not on the sign-in: a verify that answers late still goes
-  // through setSessionFromAuth (which re-blocks only if it fails), so listeners hear signed_in.
+  // through setSessionFromAuth, so listeners hear signed_in, unless a sign-out or a newer sign-in
+  // came in between (late-anonymous-sign-in spec: then it's dropped).
   try {
-    return await withTimeout(
+    // A code works once: the same one entered again while it's being checked (Back, then retype)
+    // joins that check.
+    const check = joinSignIn(`verify ${email} ${code}`, () =>
       setSessionFromAuth(supabase.auth.verifyOtp({ email, token: code, type: 'email' })),
-      SESSION_TIMEOUT_MS,
     );
+    // Joined or new, the user is waiting from now: scans wait with them.
+    holdScans(check);
+    return await withTimeout(check, SESSION_TIMEOUT_MS);
   } catch (error) {
     return { ok: false, error: toBackendError(error) };
   }
