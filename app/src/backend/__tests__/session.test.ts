@@ -1139,6 +1139,26 @@ describe('swarm findings', () => {
     expect(server.callsTo('/auth/v1/verify')).toBe(2);
   });
 
+  // The checker's finding: the user is waiting again, so scans must wait again.
+  test.each([
+    ['after the time limit', SESSION_TIMEOUT_MS, 0],
+    ['before it, the scan coming after it', 5_000, 7_000],
+  ])('a scan does not overtake a code check joined again %s', async (_name, beforeAgain, beforeScan) => {
+    const held = server.holdNext('verify', { session: email });
+    void verify();
+    await pass(beforeAgain);
+    const again = verify();
+    await pass(beforeScan);
+    const scan = ensureScanSession();
+    await pass(0);
+    held.release();
+    await pass(0);
+
+    expect(await again).toMatchObject({ ok: true, value: { id: 'u-email' } });
+    expect(await scan).toMatchObject({ ok: true, value: { id: 'u-email' } });
+    expect(server.callsTo('/auth/v1/signup')).toBe(0);
+  });
+
   test('another code is its own check', async () => {
     server.holdNext('verify');
     void verify();

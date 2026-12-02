@@ -244,17 +244,8 @@ export function onSessionChange(listener: SessionListener): () => void {
 export function setSessionFromAuth(
   pending: AuthResult | Promise<AuthResult>,
 ): Promise<Result<SessionUser>> {
-  // A sign-in the user started: scans wait for it instead of starting one that would overtake it,
-  // but only as long as the user waits for it (SESSION_TIMEOUT_MS, then "offline"). A request that
-  // never comes back must not block scanning until the app restarts.
   const run = commitSignIn(pending);
-  const forget = () => {
-    clearTimeout(timer);
-    userSignIns.delete(run);
-  };
-  const timer = setTimeout(forget, SESSION_TIMEOUT_MS);
-  userSignIns.add(run);
-  void run.finally(forget).catch(() => {});
+  holdScans(run);
   return run;
 }
 
@@ -285,8 +276,24 @@ export function joinSignIn(
   return run;
 }
 
-// Sign-ins the user started (email code, later Google/Apple) that haven't answered yet.
-const userSignIns = new Set<Promise<Result<SessionUser>>>();
+// Sign-ins the user started (email code, later Google/Apple) that haven't answered yet, each with
+// the timer that stops holding scans back for it.
+const userSignIns = new Map<Promise<Result<SessionUser>>, ReturnType<typeof setTimeout>>();
+
+/**
+ * For a sign-in the user started: scans wait for it instead of starting one that would overtake
+ * it, but only as long as the user waits (SESSION_TIMEOUT_MS from when they last asked, then
+ * "offline"). A request that never comes back must not block scanning until the app restarts.
+ */
+export function holdScans(run: Promise<Result<SessionUser>>): void {
+  const forget = () => {
+    clearTimeout(userSignIns.get(run));
+    userSignIns.delete(run);
+  };
+  clearTimeout(userSignIns.get(run));
+  userSignIns.set(run, setTimeout(forget, SESSION_TIMEOUT_MS));
+  void run.finally(forget).catch(() => {});
+}
 
 async function commitSignIn(
   pending: AuthResult | Promise<AuthResult>,
@@ -586,7 +593,7 @@ async function accountForScan(): Promise<Result<SessionUser | null>> {
     const current = await getCurrentUser();
     if (!current.ok || current.value || userSignIns.size === 0) return current;
     try {
-      await withTimeout(Promise.allSettled([...userSignIns]), SESSION_TIMEOUT_MS);
+      await withTimeout(Promise.allSettled([...userSignIns.keys()]), SESSION_TIMEOUT_MS);
     } catch {
       return { ok: false, error: 'offline' };
     }

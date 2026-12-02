@@ -6,7 +6,7 @@ import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from '@s
 import { withTimeout } from '@/lib/async';
 
 import { toBackendError, type BackendError } from './errors';
-import { joinSignIn, SESSION_TIMEOUT_MS, setSessionFromAuth, signedInUserId, signOut, type Result, type SessionUser } from './session';
+import { holdScans, joinSignIn, SESSION_TIMEOUT_MS, setSessionFromAuth, signedInUserId, signOut, type Result, type SessionUser } from './session';
 import { getSupabase } from './supabase';
 
 // Deleting can take longer than a sign-in call (the server removes the user's rows).
@@ -43,6 +43,8 @@ export async function verifyEmailCode(email: string, code: string): Promise<Resu
     const check = joinSignIn(`verify ${email} ${code}`, () =>
       setSessionFromAuth(supabase.auth.verifyOtp({ email, token: code, type: 'email' })),
     );
+    // Joined or new, the user is waiting from now: scans wait with them.
+    holdScans(check);
     return await withTimeout(check, SESSION_TIMEOUT_MS);
   } catch (error) {
     return { ok: false, error: toBackendError(error) };

@@ -204,6 +204,7 @@ Data layer: N/A (no DB). Business logic: tasks 3–8. Integration: the real supa
 
 Still open, accepted for now:
 
+- A guest with an expired token who starts offline and is later refused sees "Sign in again to keep your account" (develop does the same after an online start).
 - Code A being checked, then a wrong code B, then A again: A is dropped (newest start wins, even when it fails).
 - (Also on develop) A scan after sign-out can pick up the old account's refresh that is still in flight; if it is refused, the anonymous stash is dropped.
 - (Also on develop) A stash with a malformed access token is never dropped, so signed-out scans keep failing. Needs a damaged or tampered stash.
