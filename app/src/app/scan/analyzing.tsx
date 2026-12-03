@@ -286,8 +286,8 @@ export default function AnalyzingScreen() {
           <View style={styles.spacer} />
           {kindwise ? (
             <Text style={[type.caption, styles.footerText]}>
-              An automated check. Your photo is sent without its location, and we ask our
-              diagnosis partner to delete its copy once you have the result.
+              An automated check. Your photo is sent without its location to Kindwise, which may
+              keep, reuse and share it. We ask it to delete its copy, but that may not undo this.
             </Text>
           ) : (
             <View style={styles.footer}>

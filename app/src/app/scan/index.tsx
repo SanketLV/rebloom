@@ -10,7 +10,7 @@ import { hiddenBehindSheet } from '@/components/BottomSheet';
 import { CloseIcon, GalleryIcon, HelpIcon, LockIcon } from '@/components/icons';
 import { goBackOr, useAndroidBackOr } from '@/lib/goBack';
 import { useSingleFlight } from '@/lib/useSingleFlight';
-import { PermissionSheet } from '@/scan/components/PermissionSheet';
+import { PermissionSheet, PHOTO_NOTICE } from '@/scan/components/PermissionSheet';
 import { TipsSheet } from '@/scan/components/TipsSheet';
 import { diagnoser } from '@/diagnosis/engine';
 import { KINDWISE_ID } from '@/diagnosis/kindwiseMap';
@@ -160,7 +160,7 @@ export default function CameraScreen() {
           </View>
           {/* Said before the shutter: with Kindwise the photo leaves the phone (PR #32 review). */}
           {diagnoser.id === KINDWISE_ID ? (
-            <Text style={[type.small, styles.caption]}>Checked by our partner Kindwise · needs internet</Text>
+            <Text style={[type.small, styles.caption, styles.notice]}>{`${PHOTO_NOTICE} Needs internet.`}</Text>
           ) : (
             <View style={styles.offline}>
               <LockIcon color={cameraColors.caption} size={14} />
@@ -172,6 +172,7 @@ export default function CameraScreen() {
 
       <PermissionSheet
         visible={permissionSheetOpen}
+        sendsPhoto={diagnoser.id === KINDWISE_ID}
         canAskAgain={canAskAgain}
         onAllow={requestPermission}
         onOpenSettings={Linking.openSettings}
@@ -301,4 +302,5 @@ const styles = StyleSheet.create({
   },
   offline: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs + 2 },
   caption: { color: cameraColors.caption },
+  notice: { textAlign: 'center', paddingHorizontal: spacing.xl },
 });
