@@ -184,10 +184,19 @@ test('the app closed mid-call: the scan waits as pending with its photo', async 
 });
 
 // PR #32 review: before the shutter, say the photo leaves the phone; never "works offline".
-test('the camera says the photo goes to Kindwise and needs internet', async () => {
+test('the camera says what Kindwise may do with the photo, and that it needs internet', async () => {
   await renderRouter('./src/app', { initialUrl: '/scan' });
-  expect(await screen.findByText('Checked by our partner Kindwise · needs internet', {}, { timeout: 5000 })).toBeOnTheScreen();
+  expect(await screen.findByText('Your photo goes to Kindwise, which may keep, reuse and share it. Needs internet.', {}, { timeout: 5000 })).toBeOnTheScreen();
   expect(screen.queryByText('Runs on your phone · works offline')).toBeNull();
+});
+
+// Kindwise terms 17.5: asking for deletion doesn't end its rights, so Analyzing may not imply it does.
+test('Analyzing says Kindwise may keep the photo and that deleting may not undo it', async () => {
+  server.answers = ['hang'];
+  await shoot();
+  expect(
+    await screen.findByText(/Kindwise, which may keep, reuse and share it\. We ask it to delete its copy, but that may not undo this\./),
+  ).toBeOnTheScreen();
 });
 
 // PR #32 review: a retake drops the waiting scan here and asks the server to drop its copy too.

@@ -68,6 +68,15 @@ describe('PermissionSheet', () => {
     onClose: jest.fn(),
   });
 
+  // The sheet covers the camera's own notice and its "Choose a photo instead" sends one, so it says it too.
+  test.each([true, false])('with Kindwise it says what happens to the photo (canAskAgain %s)', async (canAskAgain) => {
+    await show(<PermissionSheet visible canAskAgain={canAskAgain} sendsPhoto {...handlers()} />);
+    expect(
+      screen.getByText(/Your photo goes to Kindwise, which may keep, reuse and share it\./),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/Scans run on your phone/)).toBeNull();
+  });
+
   test('asks for the camera, with a photo as the alternative', async () => {
     const h = handlers();
     await show(<PermissionSheet visible canAskAgain {...h} />);
