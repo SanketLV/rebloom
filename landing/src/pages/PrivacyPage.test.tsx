@@ -36,7 +36,7 @@ describe('privacy page', () => {
     // Swarm Medium 5: Supabase's auth audit log keeps the address after a delete; say so.
     expect(text).not.toMatch(/everything stored with it, and/);
     expect(text).toMatch(/security log/);
-    expect(text).toMatch(/stay on your phone/);
+    expect(text).toMatch(/kept on your phone/);
   });
 
   // kindwise-diagnosis: scan photos now leave the phone; say where, without what, and for how long.
@@ -49,6 +49,18 @@ describe('privacy page', () => {
     expect(text).toMatch(/delete its copy/);
     expect(text).toMatch(/no email or name/);
     expect(text).toMatch(/how many free scans/);
+  });
+
+  // Kindwise terms 17.5: an irrevocable licence on every photo. Asking for deletion doesn't end it.
+  it('says what Kindwise may do with a photo, and that deleting may not undo it', () => {
+    render(<PrivacyPage />);
+    const text = section('App accounts').textContent ?? '';
+    expect(text).toMatch(/may keep your photo/);
+    expect(text).toMatch(/improve and train/);
+    expect(text).toMatch(/other customers/);
+    expect(text).toMatch(/CC BY-SA/);
+    expect(text).toMatch(/blurs faces/);
+    expect(text).toMatch(/may not undo these rights/);
   });
 
   it('gives a way to delete an account without the app (Google Play needs it)', () => {

@@ -12,13 +12,18 @@ type Props = {
   onOpenSettings: () => void;
   onChoosePhoto: () => void;
   onClose: () => void;
+  // The diagnosis sends the photo away (Kindwise), instead of running on the phone.
+  sendsPhoto?: boolean;
 };
+
+// Kindwise's terms give it lasting rights to every photo (privacy page, "App accounts").
+export const PHOTO_NOTICE = 'Your photo goes to Kindwise, which may keep, reuse and share it.';
 
 const BLOCKED = 'Camera access is off. Turn it on in Settings, or choose a photo instead.';
 const FOOTNOTE = "You can change this any time in your phone's Settings.";
 
-// PermissionSheet artboard. Nothing is uploaded, so the copy only says scans
-// run on the phone.
+// PermissionSheet artboard. It covers the camera's own caption, and its "Choose a photo instead"
+// starts a scan, so it has to say where the photo goes.
 export function PermissionSheet({
   visible,
   canAskAgain,
@@ -26,7 +31,10 @@ export function PermissionSheet({
   onOpenSettings,
   onChoosePhoto,
   onClose,
+  sendsPhoto = false,
 }: Props) {
+  const where = sendsPhoto ? PHOTO_NOTICE : 'Scans run on your phone.';
+  const blocked = sendsPhoto ? `${BLOCKED} ${PHOTO_NOTICE}` : BLOCKED;
   return (
     <BottomSheet visible={visible} label="Camera access" onClose={onClose}>
       <View style={styles.header}>
@@ -34,7 +42,7 @@ export function PermissionSheet({
           Rebloom needs your camera to scan leaves
         </Text>
         <Text style={[type.body, styles.center, styles.body]}>
-          {canAskAgain ? 'Scans run on your phone.' : BLOCKED}
+          {canAskAgain ? where : blocked}
         </Text>
       </View>
       {canAskAgain ? (
