@@ -1,5 +1,5 @@
 import { Redirect, Stack, useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -35,6 +35,22 @@ export default function QuestionsScreen() {
   const [step, setStep] = useState(0);
   // Set once "See my diagnosis" navigates, so a double tap opens one Result.
   const leaving = useRef(false);
+  // Opened with "Edit answers": Result is underneath, and backing out keeps the earlier answers.
+  const [before] = useState(() =>
+    session.state.result
+      ? { answers: session.state.answers, questionAnswer: session.state.questionAnswer }
+      : null,
+  );
+  useEffect(
+    () => () => {
+      if (before && !leaving.current) {
+        session.restoreAnswers(before.answers, before.questionAnswer);
+      }
+    },
+    // On close only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const { diagnosis, answers, photo, questionAnswer } = session.state;
   const kindwiseQuestion = diagnosis?.question ?? null;
@@ -76,13 +92,6 @@ export default function QuestionsScreen() {
     }, [step]),
   );
 
-  // Back on Result lands here again: allow "See my diagnosis" once more.
-  useFocusEffect(
-    useCallback(() => {
-      leaving.current = false;
-    }, []),
-  );
-
   if (!diagnosis) return <Redirect href="/scan" />;
 
   const next = () => {
@@ -93,7 +102,9 @@ export default function QuestionsScreen() {
     if (leaving.current) return;
     leaving.current = true;
     session.finish();
-    router.push('/scan/result');
+    // Back on Result closes the scan, so the first questions don't stay underneath it.
+    if (before) router.back();
+    else router.replace('/scan/result');
   };
 
   const back = () => (step === 0 ? goBackOr('/scan') : setStep(step - 1));
@@ -111,7 +122,9 @@ export default function QuestionsScreen() {
         <Pressable
           onPress={back}
           accessibilityRole="button"
-          accessibilityLabel={step === 0 ? 'Back to camera' : 'Previous question'}
+          accessibilityLabel={
+            step > 0 ? 'Previous question' : before ? 'Back to result' : 'Back to camera'
+          }
           style={styles.back}>
           <ChevronLeftIcon color={colors.text} />
         </Pressable>

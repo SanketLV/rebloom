@@ -14,6 +14,7 @@ import type {
 } from '@/diagnosis/types';
 
 import type { Db } from './db';
+import { QUESTIONS } from '@/diagnosis/questions';
 
 export type ScanInput = {
   id: string;
@@ -197,6 +198,33 @@ export async function markReady(db: Db, id: string, diagnosis: Diagnosis, now: s
   );
 }
 
+// The answers given for a result nobody saved yet, so reopening it doesn't ask again.
+export async function saveAnswers(
+  db: Db,
+  id: string,
+  answers: Answers,
+  questionAnswer: QuestionAnswer | null,
+  now: string,
+): Promise<void> {
+  await db.runAsync(
+    `UPDATE scans SET answers = ?, question_answer = ?, updated_at = ?
+     WHERE id = ? AND status = 'ready' AND deleted_at IS NULL`,
+    [JSON.stringify(answers), questionAnswer, now, id],
+  );
+}
+
+// Only answers to questions we still ask.
+function answersFrom(raw: unknown): Answers {
+  const stored = (raw ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(
+    QUESTIONS.flatMap((q) => {
+      const value = stored[q.id];
+      const known = value === 'not_sure' || q.options.some((o) => o.id === value);
+      return known ? [[q.id, value]] : [];
+    }),
+  );
+}
+
 // Soft-deletes a scan that was never saved (pending or ready). Returns its photo path so the caller
 // deletes the file, or null when there was nothing to discard (a saved scan is never touched).
 export async function discardScan(db: Db, id: string, now: string): Promise<string | null> {
@@ -218,6 +246,8 @@ export type StoredScan = {
   status: ScanStatus;
   // null while pending.
   diagnosis: Diagnosis | null;
+  answers: Answers;
+  questionAnswer?: QuestionAnswer;
 };
 
 type ScanRow = {
@@ -229,11 +259,14 @@ type ScanRow = {
   species: string | null;
   treatment: string | null;
   kindwise_question: string | null;
+  answers: string;
+  question_answer: string | null;
 };
 
 export async function getScan(db: Db, id: string): Promise<StoredScan | null> {
   const row = await db.getFirstAsync<ScanRow>(
-    `SELECT id, photo_path, status, diagnoser_id, model_result, species, treatment, kindwise_question
+    `SELECT id, photo_path, status, diagnoser_id, model_result, species, treatment, kindwise_question,
+       answers, question_answer
      FROM scans WHERE id = ? AND deleted_at IS NULL`,
     [id],
   );
@@ -254,6 +287,8 @@ export async function getScan(db: Db, id: string): Promise<StoredScan | null> {
             question: questionFrom(parseJson(row.kindwise_question)),
             scansLeft: null,
           },
+    answers: answersFrom(parseJson(row.answers)),
+    questionAnswer: (['yes', 'no', 'not_sure'] as const).find((a) => a === row.question_answer),
   };
 }
 

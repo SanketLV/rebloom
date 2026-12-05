@@ -47,6 +47,8 @@ export type ScanSession = {
   answer(question: QuestionId, answer: Answer): void;
   answerQuestion(answer: QuestionAnswer): void;
   finish(): void;
+  // Puts earlier answers back (an edit the user backed out of).
+  restoreAnswers(answers: Answers, questionAnswer?: QuestionAnswer): void;
   markPhotoStored(): void;
   markPersisted(): void;
   // The stored photo and pending row exist (written before the photo is sent). Only for `scanId`:
@@ -57,8 +59,18 @@ export type ScanSession = {
   discard(): void;
   // Opens a scan stored earlier from My Plants: with its result ("Diagnosis ready"), or without one
   // to send it again ("Try again").
-  resume(scan: { scanId: string; photo: PreparedPhoto; diagnosis: Diagnosis | null }): void;
+  resume(scan: {
+    scanId: string;
+    photo: PreparedPhoto;
+    diagnosis: Diagnosis | null;
+    answers?: Answers;
+    questionAnswer?: QuestionAnswer;
+  }): void;
 };
+
+function rerank(diagnosis: Diagnosis, answers: Answers, questionAnswer?: QuestionAnswer): Diagnosis {
+  return applyAnswers(applyQuestionAnswer(diagnosis, questionAnswer), answers);
+}
 
 const emptyScan = (): ScanState => ({
   scanId: randomUUID(),
@@ -85,9 +97,11 @@ type Props = {
   children: ReactNode;
   // Removes an unsaved scan's row and stored photo (the layout does it with the database).
   onDiscard?: (scanId: string) => void;
+  // Stores the answers of a result nobody saved yet.
+  onAnswered?: (scanId: string, answers: Answers, questionAnswer: QuestionAnswer | null) => void;
 };
 
-export function ScanSessionProvider({ children, onDiscard }: Props) {
+export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) {
   const [state, setState] = useState(emptyScan);
   // The latest state for event handlers and cleanup, which can run before a re-render.
   const latest = useRef<ScanState>(null);
@@ -139,17 +153,19 @@ export function ScanSessionProvider({ children, onDiscard }: Props) {
       update((current) => ({ ...current, questionAnswer }));
     },
     finish() {
-      update((current) =>
-        current.diagnosis
-          ? {
-              ...current,
-              result: applyAnswers(
-                applyQuestionAnswer(current.diagnosis, current.questionAnswer),
-                current.answers,
-              ),
-            }
-          : current,
-      );
+      update((current) => {
+        if (!current.diagnosis) return current;
+        if (current.stage === 'ready') {
+          onAnswered?.(current.scanId, current.answers, current.questionAnswer ?? null);
+        }
+        return {
+          ...current,
+          result: rerank(current.diagnosis, current.answers, current.questionAnswer),
+        };
+      });
+    },
+    restoreAnswers(answers, questionAnswer) {
+      update((current) => ({ ...current, answers, questionAnswer }));
     },
     markPhotoStored() {
       update((current) => ({ ...current, photoStored: true }));
@@ -175,7 +191,9 @@ export function ScanSessionProvider({ children, onDiscard }: Props) {
         return { ...current, stage: 'none', persisted: false, photoStored: false };
       });
     },
-    resume({ scanId, photo, diagnosis }) {
+    resume({ scanId, photo, diagnosis, answers = {}, questionAnswer }) {
+      // Answered before: the result is ready to show.
+      const answered = Object.keys(answers).length > 0 || questionAnswer !== undefined;
       update((current) => {
         deleteTempFiles(current);
         return {
@@ -183,6 +201,9 @@ export function ScanSessionProvider({ children, onDiscard }: Props) {
           scanId,
           photo,
           diagnosis,
+          answers,
+          questionAnswer,
+          result: diagnosis && answered ? rerank(diagnosis, answers, questionAnswer) : null,
           persisted: true,
           photoStored: true,
           stage: diagnosis ? 'ready' : 'pending',

@@ -398,12 +398,55 @@ describe('Result', () => {
     expect(scanStack(view)).toEqual(['index']);
   });
 
-  test('back from the result returns to the last question with its answer', async () => {
+  // Answers are final once the result shows: Back never reopens the questions (device report,
+  // 2026-12-05). An unsaved result asks before it goes.
+  test('the questions are not kept under the result', async () => {
+    const view = await reachResult();
+    expect(scanStack(view)).toEqual(['index', 'result']);
+  });
+
+  test('Back on an unsaved result asks first; "Keep it" stays on the result', async () => {
     const view = await reachResult();
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
-    await waitFor(() => expect(view).toHavePathname('/scan/questions'));
-    expect(screen.getByText('3 of 3')).toBeOnTheScreen();
-    expect(screen.getByRole('radio', { name: 'Repotted it' })).toBeChecked();
+    expect(await screen.findByRole('header', { name: 'Leave without saving?' })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Keep it' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('header', { name: 'Leave without saving?' })).toBeNull(),
+    );
+    expect(view).toHavePathname('/scan/result');
+  });
+
+  test('"Leave without saving" closes the scan to My Plants and deletes the result', async () => {
+    const view = await reachResult();
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Leave without saving' }));
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    expect(await rows('scans')).toEqual([]);
+    expect(fakeFs.under(CACHE)).toEqual([]);
+  });
+
+  test('Android Back on an unsaved result asks too, and Back again closes the question', async () => {
+    const view = await reachResult();
+    await act(async () => {
+      BackHandlerMock.press();
+    });
+    expect(await screen.findByRole('header', { name: 'Leave without saving?' })).toBeOnTheScreen();
+    await act(async () => {
+      BackHandlerMock.press();
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('header', { name: 'Leave without saving?' })).toBeNull(),
+    );
+    expect(view).toHavePathname('/scan/result');
+  });
+
+  test('after feedback the scan is kept: Back closes it without asking', async () => {
+    const view = await reachResult();
+    await giveFeedback('Yes');
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    expect(screen.queryByRole('header', { name: 'Leave without saving?' })).toBeNull();
+    expect(await rows('scans')).toHaveLength(1);
   });
 
   test('the result scrolls on small screens and with large text', async () => {
@@ -488,23 +531,6 @@ describe('end to end', () => {
     expect(scans).toHaveLength(1);
     expect(fakeFs.has(`${DOCUMENT}/${scans[0].photo_path}`)).toBe(true);
     expect(await rows('plants')).toEqual([]);
-  });
-
-  test('feedback, then changed answers, then save: one scan with the new answers', async () => {
-    const view = await reachResult(['Every 2–3 days', 'Bright, indirect light', 'Repotted it']);
-    await giveFeedback('Not sure');
-    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
-    await waitFor(() => expect(view).toHavePathname('/scan/questions'));
-    await fireEvent.press(screen.getByRole('radio', { name: 'Nothing has changed' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'See my diagnosis' }));
-    await screen.findByText('Most likely');
-    await saveFromResult();
-    await waitFor(() => expect(view).toHavePathname('/plants'));
-
-    const scans = await rows('scans');
-    expect(scans).toHaveLength(1);
-    expect(JSON.parse(scans[0].answers as string)).toMatchObject({ recent_change: 'change_none' });
-    expect(scans[0].plant_id).toBe((await rows('plants'))[0].id);
   });
 
   test('feedback, then a new photo, then save: a new scan with its own photo', async () => {
