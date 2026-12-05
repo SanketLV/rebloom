@@ -52,9 +52,24 @@ export function validateBody(body: unknown): Valid | Invalid {
   return { ok: true, scanId, images: bare };
 }
 
-/** Body of the create call. Never a location (latitude/longitude): privacy. */
+/**
+ * Body of the create call. Never a location (latitude/longitude): privacy. No `similar_images`:
+ * plant.id accepts only `true` and answers 400 to `false` (seen 2026-12-05); left out, it sends none.
+ */
 export function createBody(images: string[]) {
-  return { images: images.map((b64) => `${DATA_URL}${b64}`), health: 'all', similar_images: false };
+  return { images: images.map((b64) => `${DATA_URL}${b64}`), health: 'all' };
+}
+
+/**
+ * Kindwise's error text, safe for our logs: an error could quote the request, so data URLs and long
+ * base64 runs (photo bytes) go, control characters become spaces, and at most 200 characters stay.
+ */
+export function logSafe(text: string): string {
+  return text
+    .replace(/data:[^\s"',]*(?:,[A-Za-z0-9+/=]*)?/g, '[data]')
+    .replace(/[A-Za-z0-9+/=]{40,}/g, '[…]')
+    .replace(/\p{Cc}/gu, ' ')
+    .slice(0, 200);
 }
 
 /** The create URL, or one identification's URL when `token` is given (escaped: it came from Kindwise). */
