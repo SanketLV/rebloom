@@ -93,6 +93,7 @@ test('a sick plant: species, diseases, question; counted once; nothing private s
   assert.equal(create.headers['api-key'], FAKE_KINDWISE_KEY);
   assert.equal(create.query.async, 'true');
   assert.equal(create.body.health, 'all');
+  assert.ok(!('similar_images' in create.body), 'plant.id refuses similar_images=false');
   assert.ok(!('latitude' in create.body) && !('longitude' in create.body), 'never a location');
   assert.ok(!JSON.stringify(body).includes(FAKE_KINDWISE_KEY), 'the key never reaches the caller');
   assert.ok(!('access_token' in body), 'the Kindwise token never reaches the caller');
