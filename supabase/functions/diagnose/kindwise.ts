@@ -66,7 +66,7 @@ export function createBody(images: string[]) {
  */
 export function logSafe(text: string): string {
   return text
-    .replace(/data:[^\s"',]*/g, '[data]')
+    .replace(/data:[^\s"',]*(?:,[A-Za-z0-9+/=]*)?/g, '[data]')
     .replace(/[A-Za-z0-9+/=]{40,}/g, '[…]')
     .replace(/\p{Cc}/gu, ' ')
     .slice(0, 200);

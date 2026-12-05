@@ -77,7 +77,10 @@ test("Kindwise's error text is logged without photo data, control characters or 
   const safe = logSafe(leaky);
   assert.ok(!safe.includes('/9j/') && !safe.includes('AAAA'), safe);
   assert.ok(!/\p{Cc}/u.test(safe), 'no control characters');
-  assert.ok(logSafe('x'.repeat(500)).length <= 200);
+  // No 40-character run, so only the cap can shorten it (PR #39 review).
+  assert.equal(logSafe('ab '.repeat(200).trim()).length, 200);
+  // A short data URL goes whole: prefix, comma and payload (PR #39 review).
+  assert.equal(logSafe('Invalid image: data:image/jpeg;base64,/9j/4AAQSkZJRg== end'), 'Invalid image: [data] end');
   assert.ok(!logSafe(`bad ${'Zm9v'.repeat(20)} end`).includes('Zm9v'), 'bare base64 runs go too');
 });
 
