@@ -10,6 +10,7 @@ import {
   createBody,
   identificationUrl,
   kindwiseStatus,
+  logSafe,
   mapResult,
   validateBody,
 } from '../functions/diagnose/kindwise.ts';
@@ -65,6 +66,19 @@ test('the create body asks for species and health, no similar images, and never 
   const body = createBody([jpeg()]);
   assert.deepEqual(body, { images: [`data:image/jpeg;base64,${jpeg()}`], health: 'all' });
   assert.ok(!('latitude' in body) && !('longitude' in body));
+});
+
+test("Kindwise's error text is logged without photo data, control characters or more than 200 characters", () => {
+  assert.equal(
+    logSafe('Unknown modifier: similar_images=false. Available modifiers: [health=`all`]'),
+    'Unknown modifier: similar_images=false. Available modifiers: [health=`all`]',
+  );
+  const leaky = `Invalid image: data:image/jpeg;base64,/9j/${'A'.repeat(300)}\nnext\u0000line`;
+  const safe = logSafe(leaky);
+  assert.ok(!safe.includes('/9j/') && !safe.includes('AAAA'), safe);
+  assert.ok(!/\p{Cc}/u.test(safe), 'no control characters');
+  assert.ok(logSafe('x'.repeat(500)).length <= 200);
+  assert.ok(!logSafe(`bad ${'Zm9v'.repeat(20)} end`).includes('Zm9v'), 'bare base64 runs go too');
 });
 
 test('the identification URL asks for the details the app shows, in English, async', () => {

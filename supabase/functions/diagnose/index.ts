@@ -15,7 +15,7 @@
 
 import { admin, caller } from '../_shared/caller.ts';
 import { discard, drainDeletions, forget, kindwise, KINDWISE_BASE, KINDWISE_KEY } from '../_shared/kindwise.ts';
-import { createBody, identificationUrl, kindwiseStatus, mapResult, validateBody } from './kindwise.ts';
+import { createBody, identificationUrl, kindwiseStatus, logSafe, mapResult, validateBody } from './kindwise.ts';
 
 // 3 photos of 2 MB as base64, plus room for the JSON around them.
 const MAX_BODY_BYTES = 3 * Math.ceil((2 * 1024 * 1024) / 3) * 4 + 64 * 1024;
@@ -185,8 +185,8 @@ async function post(request: Request, userId: string) {
     const created = r.ok ? await r.json().catch(() => null) : null;
     if (!r.ok) {
       refused = true;
-      // Kindwise's own error text (e.g. "Unknown modifier: …"), never our request body.
-      const reason = (await r.text().catch(() => '')).slice(0, 200);
+      // Kindwise's own error text (e.g. "Unknown modifier: …"), with any quoted photo data removed.
+      const reason = logSafe(await r.text().catch(() => ''));
       console.error('[diagnose] kindwise create failed', r.status, reason);
     }
     token = typeof created?.access_token === 'string' && created.access_token ? created.access_token : null;

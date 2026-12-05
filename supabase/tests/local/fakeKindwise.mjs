@@ -85,9 +85,13 @@ export function startFakeKindwise() {
       if (req.headers['api-key'] !== FAKE_KINDWISE_KEY) return send(401, { error: 'bad key' });
 
       if (req.method === 'POST' && url.pathname === '/api/v3/identification') {
-        // Like plant.id (seen 2026-12-05): a modifier it doesn't know is a 400, not ignored.
-        if (body && 'similar_images' in body && body.similar_images !== true) {
-          return send(400, `Unknown modifier: similar_images=${body.similar_images}.`);
+        // Like plant.id (seen 2026-12-05): a modifier it doesn't know is a 400, not ignored. Stricter
+        // than plant.id on purpose: any field the diagnose function doesn't send is refused, so a
+        // new one has to be checked against the real API before it gets past the local tests.
+        const extra = Object.keys(body ?? {}).find((k) => k !== 'images' && k !== 'health');
+        if (extra) return send(400, `Unknown modifier: ${extra}=${JSON.stringify(body[extra])}.`);
+        if (!['all', 'auto', 'only', 'probability'].includes(body?.health)) {
+          return send(400, `Unknown modifier: health=${JSON.stringify(body?.health)}.`);
         }
         const word = wordIn(body?.images?.[0]);
         if (word === 'fail') return send(500, 'boom');
