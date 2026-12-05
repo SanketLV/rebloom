@@ -60,9 +60,10 @@ test('an image over 2 MB decoded → 413 image_too_large', () => {
 
 // ---- Kindwise request ----
 
+// plant.id answers 400 "Unknown modifier: similar_images=false": leaving it out means no similar images.
 test('the create body asks for species and health, no similar images, and never a location', () => {
   const body = createBody([jpeg()]);
-  assert.deepEqual(body, { images: [`data:image/jpeg;base64,${jpeg()}`], health: 'all', similar_images: false });
+  assert.deepEqual(body, { images: [`data:image/jpeg;base64,${jpeg()}`], health: 'all' });
   assert.ok(!('latitude' in body) && !('longitude' in body));
 });
 

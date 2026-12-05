@@ -52,9 +52,12 @@ export function validateBody(body: unknown): Valid | Invalid {
   return { ok: true, scanId, images: bare };
 }
 
-/** Body of the create call. Never a location (latitude/longitude): privacy. */
+/**
+ * Body of the create call. Never a location (latitude/longitude): privacy. No `similar_images`:
+ * plant.id accepts only `true` and answers 400 to `false` (seen 2026-12-05); left out, it sends none.
+ */
 export function createBody(images: string[]) {
-  return { images: images.map((b64) => `${DATA_URL}${b64}`), health: 'all', similar_images: false };
+  return { images: images.map((b64) => `${DATA_URL}${b64}`), health: 'all' };
 }
 
 /** The create URL, or one identification's URL when `token` is given (escaped: it came from Kindwise). */

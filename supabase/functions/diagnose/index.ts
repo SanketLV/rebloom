@@ -185,7 +185,9 @@ async function post(request: Request, userId: string) {
     const created = r.ok ? await r.json().catch(() => null) : null;
     if (!r.ok) {
       refused = true;
-      console.error('[diagnose] kindwise create failed', r.status);
+      // Kindwise's own error text (e.g. "Unknown modifier: …"), never our request body.
+      const reason = (await r.text().catch(() => '')).slice(0, 200);
+      console.error('[diagnose] kindwise create failed', r.status, reason);
     }
     token = typeof created?.access_token === 'string' && created.access_token ? created.access_token : null;
   } catch (error) {
