@@ -60,14 +60,36 @@ async function shoot() {
 }
 
 
-// Review round 2: every unfinished row has an exit, whatever state it is stuck in.
-test('any unfinished scan can be removed from My Plants, with its photo', async () => {
+async function outOfScansRow() {
   server.answers = [{ status: 429, resetsAt: '2026-12-01T00:00:00Z' }, { status: 404 }];
   const view = await shoot();
   await fireEvent.press(await screen.findByRole('button', { name: 'Done' }));
   await waitFor(() => expect(view).toHavePathname('/plants'));
-  const remove = await screen.findByRole('button', { name: /^Remove scan from / });
-  await fireEvent.press(remove);
+  return screen.findByRole('button', { name: /^Remove scan from / });
+}
+
+// Device report 2026-12-06: a scan that cost a free scan went on one tap.
+test('Remove asks first, and Cancel keeps the scan and its photo', async () => {
+  await fireEvent.press(await outOfScansRow());
+  expect(await screen.findByRole('header', { name: 'Remove this scan?' })).toBeOnTheScreen();
+  // Over the tab bar too: drawn inside the screen it stopped above it (device report 2026-12-06).
+  expect(screen.getByTestId('sheet-modal')).toBeOnTheScreen();
+  // Not known to be ready: a diagnosis may have landed since the row was drawn (PR #43 review), so
+  // the text must not say there will be none.
+  expect(screen.getByText(/any diagnosis/)).toBeOnTheScreen();
+  expect(screen.queryByText(/won't get a diagnosis/)).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('header', { name: 'Remove this scan?' })).toBeNull();
+  expect(screen.getByRole('button', { name: /^Remove scan from / })).toBeOnTheScreen();
+  expect((await scans())[0].deleted_at).toBeNull();
+  expect(fakeFs.under(`${DOCUMENT}/photos`)).toHaveLength(1);
+  expect(server.diagnoseCalls.some((call) => call.method === 'DELETE')).toBe(false);
+});
+
+// Review round 2: every unfinished row has an exit, whatever state it is stuck in.
+test('any unfinished scan can be removed from My Plants, with its photo, once confirmed', async () => {
+  await fireEvent.press(await outOfScansRow());
+  await fireEvent.press(await screen.findByRole('button', { name: 'Remove scan' }));
   await waitFor(async () => expect((await scans())[0].deleted_at).not.toBeNull());
   expect(fakeFs.under(`${DOCUMENT}/photos`)).toEqual([]);
   expect(screen.queryByRole('button', { name: /^Remove scan from / })).toBeNull();
