@@ -94,7 +94,11 @@ export function TextButton({
   onPress,
   disabled = false,
   tone = 'default',
-}: Pick<Props, 'label' | 'onPress' | 'disabled' | 'tone'>) {
+  selected,
+}: Pick<Props, 'label' | 'onPress' | 'disabled' | 'tone'> & {
+  // A choice that is currently picked: ticked, and announced as selected.
+  selected?: boolean;
+}) {
   const onDark = tone === 'onDark';
   return (
     <Pressable
@@ -102,13 +106,13 @@ export function TextButton({
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, selected }}
       hitSlop={spacing.xs}
       style={({ pressed }) => [styles.textButton, pressed && styles.pressed]}>
       <Text
         maxFontSizeMultiplier={onDark ? ON_DARK_FONT_SCALE : undefined}
         style={[type.bodyStrong, styles.link, onDark && styles.onDarkLink]}>
-        {label}
+        {selected ? `✓ ${label}` : label}
       </Text>
     </Pressable>
   );

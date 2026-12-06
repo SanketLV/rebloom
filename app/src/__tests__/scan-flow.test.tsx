@@ -416,12 +416,11 @@ describe('Result', () => {
     expect(view).toHavePathname('/scan/result');
   });
 
-  test('"Leave without saving" closes the scan to My Plants and deletes the result', async () => {
+  test('"Leave without saving" closes the scan to My Plants and drops the photo', async () => {
     const view = await reachResult();
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     await fireEvent.press(await screen.findByRole('button', { name: 'Leave without saving' }));
     await waitFor(() => expect(view).toHavePathname('/plants'));
-    expect(await rows('scans')).toEqual([]);
     expect(fakeFs.under(CACHE)).toEqual([]);
   });
 

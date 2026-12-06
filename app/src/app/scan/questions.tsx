@@ -185,7 +185,7 @@ export default function QuestionsScreen() {
           })}
         </View>
         <View style={styles.notSure}>
-          <TextButton label="I'm not sure" onPress={notSure} />
+          <TextButton label="I'm not sure" selected={answer === 'not_sure'} onPress={notSure} />
         </View>
       </ScrollView>
 

@@ -7,6 +7,7 @@ import { AppState } from 'react-native';
 import { resetAccountForTests } from '@/account/store';
 import { resetSessionForTests } from '@/backend/session';
 import { FakeDiagnoseServer, SICK_BODY } from '@/testing/fakeDiagnoseServer';
+import { DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { mockCamera, mockSqlite } from '@/testing/nativeMocks';
 
 jest.mock('expo-font', () => ({
@@ -135,4 +136,36 @@ test('a double tap on Edit answers opens the questions once', async () => {
   // And it opens again afterwards.
   await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
   await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+});
+
+test('editing shows which questions were answered as not sure', async () => {
+  const view = await openReadyScan();
+  await answerAll(view);
+  await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
+  await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+  const notSure = () => screen.getByRole('button', { name: "I'm not sure" });
+  expect(notSure()).not.toBeSelected();
+  await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+  expect(notSure()).toBeSelected();
+  expect(screen.getByText("✓ I'm not sure")).toBeOnTheScreen();
+  // Picking an option replaces it.
+  await fireEvent.press(screen.getByRole('radio', { name: 'Medium light' }));
+  expect(notSure()).not.toBeSelected();
+});
+
+// A real (Kindwise) scan has a row and a stored photo to drop; the demo diagnoser has neither.
+test('Leave without saving drops the scan row and its stored photo', async () => {
+  const view = await shoot();
+  await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+  await answerAll(view);
+  const [row] = await scans();
+  expect(row).toMatchObject({ status: 'ready', deleted_at: null });
+  expect(fakeFs.has(`${DOCUMENT}/${row.photo_path}`)).toBe(true);
+  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByText(/still counts as one of your free scans/)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Leave without saving' }));
+  await waitFor(() => expect(view).toHavePathname('/plants'));
+  await waitFor(() => expect(fakeFs.under(`${DOCUMENT}/photos`)).toEqual([]));
+  expect((await scans())[0].deleted_at).not.toBeNull();
 });
