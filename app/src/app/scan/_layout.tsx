@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { sweepTempPhotos } from '@/photos/photos';
 import { removeUnfinishedScan } from '@/scan/saveScan';
 import { ScanSessionProvider } from '@/scan/session';
+import { saveAnswers } from '@/storage/scansRepo';
 
 // The scan flow: camera → analyzing → questions → result, inside the
 // full-screen modal. The session lives exactly as long as this layout.
@@ -19,7 +20,12 @@ export default function ScanLayout() {
   return (
     // A scan nobody saved goes with its row, its stored photo and the server's copy (best effort:
     // My Plants shows it otherwise; the server sweeps its copy after 7 days).
-    <ScanSessionProvider onDiscard={(scanId) => void removeUnfinishedScan(db, scanId).catch(() => {})}>
+    <ScanSessionProvider
+      onDiscard={(scanId) => void removeUnfinishedScan(db, scanId).catch(() => {})}
+      // Best effort: if it fails, reopening the scan asks the questions again.
+      onAnswered={(scanId, answers, questionAnswer) =>
+        void saveAnswers(db, scanId, answers, questionAnswer, new Date().toISOString()).catch(() => {})
+      }>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
         {/* Back on Analyzing cancels the run; the swipe would race it. */}

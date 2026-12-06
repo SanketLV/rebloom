@@ -6,6 +6,7 @@ import {
   getScan,
   insertPendingScan,
   markReady,
+  saveAnswers,
   parseCandidates,
   persistScan,
   replaceFeedback,
@@ -285,5 +286,41 @@ describe('pending and ready scans', () => {
     await db.runAsync("UPDATE scans SET species = 'x', treatment = '[1]', kindwise_question = '{\"text\":1}'", []);
     const stored = await getScan(db, 'scan-1');
     expect(stored?.diagnosis).toMatchObject({ species: [], treatment: {}, question: null });
+  });
+});
+
+describe('answers on a ready scan', () => {
+  const ready = async () => {
+    await insertPendingScan(db, { id: 'scan-1', photoPath: 'photos/scan-1.jpg', diagnoserId: 'kindwise-v1' }, T1);
+    await markReady(db, 'scan-1', KW, T2);
+  };
+
+  test('are stored and read back', async () => {
+    await ready();
+    expect(await getScan(db, 'scan-1')).toMatchObject({ answers: {}, questionAnswer: undefined });
+    await saveAnswers(db, 'scan-1', { watering: 'water_weekly', light: 'not_sure' }, 'yes', T3);
+    expect(await getScan(db, 'scan-1')).toMatchObject({
+      status: 'ready',
+      answers: { watering: 'water_weekly', light: 'not_sure' },
+      questionAnswer: 'yes',
+    });
+  });
+
+  test('never change a saved scan', async () => {
+    await ready();
+    await persistScan(db, { ...scan({ diagnoserId: 'kindwise-v1' }), answers: { light: 'light_low' } }, T2);
+    await saveAnswers(db, 'scan-1', { light: 'light_medium' }, null, T3);
+    expect((await getScan(db, 'scan-1'))?.answers).toEqual({ light: 'light_low' });
+  });
+
+  test('unknown or broken stored values are dropped', async () => {
+    await ready();
+    await db.runAsync('UPDATE scans SET answers = ?, question_answer = ?', [
+      '{"watering":"nope","light":"light_low","extra":"x"}',
+      'maybe',
+    ]);
+    expect(await getScan(db, 'scan-1')).toMatchObject({ answers: { light: 'light_low' }, questionAnswer: undefined });
+    await db.runAsync('UPDATE scans SET answers = ?', ['not json']);
+    expect((await getScan(db, 'scan-1'))?.answers).toEqual({});
   });
 });

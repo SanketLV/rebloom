@@ -1,10 +1,10 @@
-import { Redirect, useRouter } from 'expo-router';
+import { Redirect, Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { hiddenBehindSheet } from '@/components/BottomSheet';
+import { BottomSheet, hiddenBehindSheet } from '@/components/BottomSheet';
 import { Button, TextButton } from '@/components/Button';
 import { BookmarkIcon, ChevronLeftIcon } from '@/components/icons';
 import { candidateName, candidateSeverity, candidateSubtitle } from '@/diagnosis/conditions';
@@ -12,7 +12,6 @@ import { isDemoDiagnoser, isLowConfidence, isSpeciesUnsure } from '@/diagnosis/c
 import { KINDWISE_ID } from '@/diagnosis/kindwiseMap';
 import { QUESTIONS } from '@/diagnosis/questions';
 import type { Answers, Candidate, Diagnosis, Severity } from '@/diagnosis/types';
-import { goBackOr } from '@/lib/goBack';
 import { Chip } from '@/scan/components/Chip';
 import { ConfidenceBar } from '@/scan/components/ConfidenceBar';
 import { DemoTag } from '@/scan/components/DemoTag';
@@ -60,11 +59,38 @@ export default function ResultScreen() {
   const session = useScanSession();
   const insets = useSafeAreaInsets();
   const db = useSQLiteContext();
-  const [sheet, setSheet] = useState<'save' | 'feedback' | null>(null);
+  const [sheet, setSheet] = useState<'save' | 'feedback' | 'leave' | null>(null);
   // A fresh feedback sheet each time it opens.
   const [feedbackKey, setFeedbackKey] = useState(0);
   const [rooms, setRooms] = useState<string[]>([]);
-  const { diagnosis, result, photo, answers } = session.state;
+  const { diagnosis, result, photo, answers, stage, resumed } = session.state;
+
+  // One question screen per tap, even a double one. Cleared when Result is shown again.
+  const editing = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      editing.current = false;
+    }, []),
+  );
+
+  // Back closes the scan; answers change only through "Edit answers" (device report, 2026-12-05).
+  // Closing deletes
+  // a result that wasn't saved and had no feedback (a resumed one stays in My Plants), so ask first.
+  const unsaved = stage !== 'done' && !resumed;
+  const leave = useCallback(() => router.dismissTo('/plants'), [router]);
+  const back = useCallback(() => (unsaved ? setSheet('leave') : leave()), [unsaved, leave]);
+
+  // Android Back does the same. Off while a sheet is open: the sheet's own Back closes it.
+  useFocusEffect(
+    useCallback(() => {
+      if (sheet !== null) return;
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        back();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [sheet, back]),
+  );
 
   if (!result || result.candidates.length === 0) return <Redirect href="/scan" />;
 
@@ -82,6 +108,11 @@ export default function ResultScreen() {
   const low = isLowConfidence(result) || (diagnosis !== null && isLowConfidence(diagnosis));
   const chips = answerChips(answers);
   const retake = () => router.dismissTo('/scan');
+  const editAnswers = () => {
+    if (editing.current) return;
+    editing.current = true;
+    router.push('/scan/questions');
+  };
 
   const openSave = () => {
     setSheet('save');
@@ -109,12 +140,14 @@ export default function ResultScreen() {
 
   return (
     <View style={styles.screen}>
+      {/* The iOS back swipe can't ask first; the Back button and Android Back can. */}
+      <Stack.Screen options={{ gestureEnabled: false }} />
       <View
         style={[styles.screen, { paddingTop: insets.top }]}
         {...hiddenBehindSheet(sheet !== null)}>
         <View style={styles.top}>
           <Pressable
-            onPress={() => goBackOr('/scan')}
+            onPress={back}
             accessibilityRole="button"
             accessibilityLabel="Back"
             style={styles.iconButton}>
@@ -237,6 +270,9 @@ export default function ResultScreen() {
                 ))}
               </View>
             )}
+            <View style={styles.editAnswers}>
+              <TextButton label="Edit answers" onPress={editAnswers} />
+            </View>
             {typeof result.scansLeft === 'number' && (
               <Text style={[type.small, styles.subtitle]}>{scansLeftText(result.scansLeft)}</Text>
             )}
@@ -281,6 +317,20 @@ export default function ResultScreen() {
         onSubmit={sendFeedback}
         onClose={() => setSheet(null)}
       />
+      <BottomSheet visible={sheet === 'leave'} label="Leave without saving?" onClose={() => setSheet(null)}>
+        <View style={styles.sheetText}>
+          <Text accessibilityRole="header" style={[type.sheetTitle, styles.sheetTitle]}>
+            Leave without saving?
+          </Text>
+          <Text style={[type.caption, styles.subtitle]}>
+            {kindwise
+              ? 'This result will be deleted. It still counts as one of your free scans.'
+              : 'This result will be deleted.'}
+          </Text>
+        </View>
+        <Button label="Keep it" onPress={() => setSheet(null)} />
+        <TextButton label="Leave without saving" onPress={leave} />
+      </BottomSheet>
     </View>
   );
 }
@@ -386,6 +436,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  editAnswers: { alignItems: 'flex-start' },
+  sheetText: { gap: spacing.xs },
+  sheetTitle: { color: colors.text },
   bottom: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
