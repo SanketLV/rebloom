@@ -4,8 +4,10 @@ import { useCallback, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { hiddenBehindSheet } from '@/components/BottomSheet';
 import { EmptyPlants } from '@/plants/components/EmptyPlants';
 import { PlantRow } from '@/plants/components/PlantRow';
+import { RemoveScanSheet } from '@/plants/components/RemoveScanSheet';
 import { UnfinishedScanRow } from '@/plants/components/UnfinishedScanRow';
 import { finishPendingScans, type PassResult, type PendingState } from '@/scan/resumePending';
 import { removeUnfinishedScan } from '@/scan/saveScan';
@@ -30,6 +32,8 @@ export default function MyPlantsScreen() {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   // What the last pass learned about each pending scan (kindwise-diagnosis plan D4).
   const [pending, setPending] = useState<Record<string, PassResult>>({});
+  // The scan whose Remove was tapped, until the user confirms or cancels.
+  const [removing, setRemoving] = useState<UnfinishedScan | null>(null);
 
   // Reload whenever the tab comes into view, e.g. right after a save. Then finish scans whose call
   // was cut off, and reload if any changed. Only here: an app start sends nothing.
@@ -62,6 +66,7 @@ export default function MyPlantsScreen() {
   const open = (scan: UnfinishedScan) =>
     router.push({ pathname: '/scan/resume', params: { id: scan.id } });
   const remove = (scan: UnfinishedScan) => {
+    setRemoving(null);
     setLoad((current) =>
       current.status === 'ready'
         ? { ...current, unfinished: current.unfinished.filter((s) => s.id !== scan.id) }
@@ -77,7 +82,10 @@ export default function MyPlantsScreen() {
   );
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + spacing.xl }]}>
+    <View style={styles.screen}>
+      <View
+        style={[styles.screen, { paddingTop: insets.top + spacing.xl }]}
+        {...hiddenBehindSheet(removing !== null)}>
       {load.status === 'ready' && (load.plants.length > 0 || load.unfinished.length > 0) ? (
         <FlatList
           data={load.plants}
@@ -92,7 +100,7 @@ export default function MyPlantsScreen() {
                   scan={scan}
                   state={stateOf(scan)}
                   onOpen={() => open(scan)}
-                  onRemove={() => remove(scan)}
+                  onRemove={() => setRemoving(scan)}
                 />
               ))}
             </View>
@@ -110,6 +118,13 @@ export default function MyPlantsScreen() {
           )}
         </View>
       )}
+      </View>
+      <RemoveScanSheet
+        visible={removing !== null}
+        ready={removing !== null && stateOf(removing) === 'ready'}
+        onCancel={() => setRemoving(null)}
+        onRemove={() => removing && remove(removing)}
+      />
     </View>
   );
 }

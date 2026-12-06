@@ -3,6 +3,7 @@ import {
   AccessibilityInfo,
   BackHandler,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -20,6 +21,9 @@ type Props = {
   onClose: () => void;
   // Off for sheets the user must answer (Back and the dimmed area do nothing).
   dismissible?: boolean;
+  // Draw in a native modal layer, over everything including a tab bar. For sheets opened on a
+  // tab screen, where the in-tree sheet stops above the bar. Not for sheets inside the scan modal.
+  overEverything?: boolean;
   children: ReactNode;
 };
 
@@ -28,7 +32,14 @@ type Props = {
 // iOS when a sheet button closes the sheet and navigates in the same tick.
 // Render it last inside the screen, and hide the screen behind it from
 // screen readers with `hiddenBehindSheet`.
-export function BottomSheet({ visible, label, onClose, dismissible = true, children }: Props) {
+export function BottomSheet({
+  visible,
+  label,
+  onClose,
+  dismissible = true,
+  overEverything = false,
+  children,
+}: Props) {
   const insets = useSafeAreaInsets();
   const focusTarget = useRef<ComponentRef<typeof Text>>(null);
 
@@ -49,7 +60,7 @@ export function BottomSheet({ visible, label, onClose, dismissible = true, child
   }, [visible, dismissible, onClose]);
 
   if (!visible) return null;
-  return (
+  const sheet = (
     <View style={StyleSheet.absoluteFill}>
       {dismissible ? (
         <Pressable
@@ -73,6 +84,19 @@ export function BottomSheet({ visible, label, onClose, dismissible = true, child
         </View>
       </KeyboardAvoidingView>
     </View>
+  );
+  if (!overEverything) return sheet;
+  // Android Back reaches a modal as onRequestClose, not as hardwareBackPress.
+  return (
+    <Modal
+      testID="sheet-modal"
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={dismissible ? onClose : undefined}>
+      {sheet}
+    </Modal>
   );
 }
 
