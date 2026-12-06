@@ -5,8 +5,8 @@ import { Button, TextButton } from '@/components/Button';
 import { colors, spacing, type } from '@/theme/tokens';
 
 // Asks before an unfinished scan goes: it may already have used one of the month's free scans, and
-// removing it can't be undone (device report 2026-12-06). `ready`: a diagnosis exists and would go
-// with the photo.
+// removing it can't be undone (device report 2026-12-06). `ready`: the screen knows a diagnosis
+// exists. Otherwise one may have landed after the row was drawn, so the text covers both (PR #43).
 export function RemoveScanSheet({
   visible,
   ready,
@@ -27,7 +27,7 @@ export function RemoveScanSheet({
         <Text style={[type.caption, styles.body]}>
           {ready
             ? 'The photo and its diagnosis will be deleted. It still counts as one of your free scans.'
-            : "The photo will be deleted and this scan won't get a diagnosis."}
+            : 'The photo, and any diagnosis it already has, will be deleted. If it was sent, it still counts as one of your free scans.'}
         </Text>
       </View>
       <Button label="Cancel" onPress={onCancel} />

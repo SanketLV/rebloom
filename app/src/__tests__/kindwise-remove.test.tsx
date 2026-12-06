@@ -74,6 +74,10 @@ test('Remove asks first, and Cancel keeps the scan and its photo', async () => {
   expect(await screen.findByRole('header', { name: 'Remove this scan?' })).toBeOnTheScreen();
   // Over the tab bar too: drawn inside the screen it stopped above it (device report 2026-12-06).
   expect(screen.getByTestId('sheet-modal')).toBeOnTheScreen();
+  // Not known to be ready: a diagnosis may have landed since the row was drawn (PR #43 review), so
+  // the text must not say there will be none.
+  expect(screen.getByText(/any diagnosis/)).toBeOnTheScreen();
+  expect(screen.queryByText(/won't get a diagnosis/)).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('header', { name: 'Remove this scan?' })).toBeNull();
   expect(screen.getByRole('button', { name: /^Remove scan from / })).toBeOnTheScreen();
