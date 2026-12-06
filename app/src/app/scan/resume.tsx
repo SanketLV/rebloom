@@ -37,8 +37,13 @@ export default function ResumeScanScreen() {
         scanId: scan.id,
         photo: { uri: photoUri(scan.photoPath), width: 0, height: 0, sizeBytes: 0 },
         diagnosis: scan.diagnosis,
+        answers: scan.answers,
+        questionAnswer: scan.questionAnswer,
       });
-      router.replace(scan.diagnosis ? '/scan/questions' : '/scan/analyzing');
+      const answered = Object.keys(scan.answers).length > 0 || scan.questionAnswer !== undefined;
+      router.replace(
+        !scan.diagnosis ? '/scan/analyzing' : answered ? '/scan/result' : '/scan/questions',
+      );
     })();
     return () => {
       active = false;
