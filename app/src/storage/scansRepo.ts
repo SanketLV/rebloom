@@ -208,7 +208,7 @@ export async function saveAnswers(
 ): Promise<void> {
   await db.runAsync(
     `UPDATE scans SET answers = ?, question_answer = ?, updated_at = ?
-     WHERE id = ? AND status = 'ready' AND deleted_at IS NULL`,
+     WHERE id = ? AND status IN ('pending', 'ready') AND deleted_at IS NULL`,
     [JSON.stringify(answers), questionAnswer, now, id],
   );
 }

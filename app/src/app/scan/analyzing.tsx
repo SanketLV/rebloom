@@ -98,6 +98,8 @@ export default function AnalyzingScreen() {
         session.setPrepared(photo);
         session.setDiagnosis(diagnosis);
         if (diagnosis.candidates.length === 0) {
+          // Nothing to come back to, so it doesn't stay in My Plants.
+          session.discard();
           setFailure({ kind: 'no_problem', resetsAt: null });
           setPhase('error');
         } else if (isLowConfidence(diagnosis)) setPhase('low');

@@ -35,8 +35,6 @@ export type ScanState = {
   // The photo has been copied to document/photos/.
   photoStored: boolean;
   stage: ScanStage;
-  // Opened from My Plants: closing keeps it (review #5); only a retake replaces it.
-  resumed?: boolean;
 };
 
 export type ScanSession = {
@@ -95,7 +93,7 @@ const SessionContext = createContext<ScanSession | null>(null);
 
 type Props = {
   children: ReactNode;
-  // Removes an unsaved scan's row and stored photo (the layout does it with the database).
+  // Removes a replaced or not-a-plant scan's row and stored photo (the layout does it with the database).
   onDiscard?: (scanId: string) => void;
   // Stores the answers of a result nobody saved yet.
   onAnswered?: (scanId: string, answers: Answers, questionAnswer: QuestionAnswer | null) => void;
@@ -116,14 +114,13 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     setState(next);
   };
 
-  // Closing the scan: a result nobody saved goes; a scan still waiting for its result stays, so
-  // My Plants can finish it.
+  // Closing the scan keeps its row, saved or not: the scan was counted, so My Plants shows it
+  // ("Diagnosis ready" or still finishing) until the user saves or removes it.
   useEffect(
     () => () => {
       const last = latest.current;
       if (!last) return;
       deleteTempFiles(last);
-      if (last.stage === 'ready' && !last.resumed) discardRef.current?.(last.scanId);
     },
     [],
   );
@@ -133,8 +130,8 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     startScan(sourceUri) {
       update((current) => {
         deleteTempFiles(current);
-        // A retake abandons the scan it replaces, waiting or not.
-        if (current.stage === 'pending' || current.stage === 'ready') {
+        // A retake abandons a scan still waiting for its result. One that has its result stays.
+        if (current.stage === 'pending' && !current.diagnosis) {
           discardRef.current?.(current.scanId);
         }
         return { ...emptyScan(), sourceUri };
@@ -155,7 +152,8 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     finish() {
       update((current) => {
         if (!current.diagnosis) return current;
-        if (current.stage === 'ready') {
+        // Pending too: the result is here but storing it failed, and the row is kept.
+        if (current.stage === 'ready' || current.stage === 'pending') {
           onAnswered?.(current.scanId, current.answers, current.questionAnswer ?? null);
         }
         return {
@@ -207,7 +205,6 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
           persisted: true,
           photoStored: true,
           stage: diagnosis ? 'ready' : 'pending',
-          resumed: true,
         };
       });
     },

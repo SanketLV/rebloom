@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react-native';
+import * as fc from 'fast-check';
 import type { ReactNode } from 'react';
 
 import type { Diagnosis, PreparedPhoto } from '@/diagnosis/types';
@@ -184,19 +185,53 @@ describe('Kindwise scans', () => {
     expect(session().state.questionAnswer).toBeUndefined();
   });
 
-  test('closing with a ready, unsaved scan discards it; a pending one is kept', async () => {
+  test('closing keeps an unsaved scan, ready or pending', async () => {
     const ready = await withDiscard();
     await act(async () => ready.session().markPending(ready.session().state.scanId));
     await act(async () => ready.session().markReady());
-    const readyId = ready.session().state.scanId;
     await ready.unmount();
-    expect(ready.onDiscard).toHaveBeenCalledWith(readyId);
+    expect(ready.onDiscard).not.toHaveBeenCalled();
 
     const pending = await withDiscard();
     await act(async () => pending.session().markPending(pending.session().state.scanId));
     await pending.unmount();
     expect(pending.onDiscard).not.toHaveBeenCalled();
   });
+
+  test('whatever happened in the scan, closing drops nothing and a retake drops no result', async () => {
+    const photo = { uri: 'file:///document/photos/s9.jpg', width: 0, height: 0, sizeBytes: 0 };
+    type Session = ReturnType<typeof useScanSession>;
+    const steps: Record<string, (s: Session) => void> = {
+      startScan: (s) => s.startScan(shot('p')),
+      setDiagnosis: (s) => s.setDiagnosis(kw),
+      finish: (s) => s.finish(),
+      markPending: (s) => s.markPending(s.state.scanId),
+      markReady: (s) => s.markReady(),
+      markPersisted: (s) => s.markPersisted(),
+      discard: (s) => s.discard(),
+      resumeReady: (s) => s.resume({ scanId: 's9', photo, diagnosis: kw }),
+      resumePending: (s) => s.resume({ scanId: 's9', photo, diagnosis: null }),
+    };
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom(...Object.keys(steps)), { maxLength: 12 }),
+        async (names) => {
+          const { session, unmount, onDiscard } = await withDiscard();
+          for (const name of names) {
+            const hadResult = session().state.diagnosis !== null;
+            const calls = onDiscard.mock.calls.length;
+            await act(async () => steps[name](session()));
+            // A retake never drops a result.
+            if (name === 'startScan' && hadResult) expect(onDiscard.mock.calls.length).toBe(calls);
+          }
+          const before = onDiscard.mock.calls.length;
+          await unmount();
+          expect(onDiscard.mock.calls.length).toBe(before);
+        },
+      ),
+      { numRuns: 300 },
+    );
+  }, 120_000);
 
   test('a saved scan is never discarded', async () => {
     const { session, unmount, onDiscard } = await withDiscard();
@@ -207,7 +242,23 @@ describe('Kindwise scans', () => {
     expect(onDiscard).not.toHaveBeenCalled();
   });
 
-  test('a retake discards the pending or ready scan it replaces', async () => {
+  test('a retake keeps a scan that already has its result', async () => {
+    const ready = await withDiscard();
+    await act(async () => ready.session().markPending(ready.session().state.scanId));
+    await act(async () => ready.session().markReady());
+    await act(async () => ready.session().setDiagnosis(kw));
+    await act(async () => ready.session().startScan(shot('b')));
+    expect(ready.onDiscard).not.toHaveBeenCalled();
+
+    // The result arrived but marking the row ready failed.
+    const unmarked = await withDiscard();
+    await act(async () => unmarked.session().markPending(unmarked.session().state.scanId));
+    await act(async () => unmarked.session().setDiagnosis(kw));
+    await act(async () => unmarked.session().startScan(shot('c')));
+    expect(unmarked.onDiscard).not.toHaveBeenCalled();
+  });
+
+  test('a retake discards a scan still waiting for its result', async () => {
     const { session, onDiscard } = await withDiscard();
     await act(async () => session().markPending(session().state.scanId));
     const first = session().state.scanId;

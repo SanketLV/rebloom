@@ -69,3 +69,14 @@ test('a background result with no clear problem: opening it offers Retake and Do
   await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
   await waitFor(async () => expect((await scans())[0].deleted_at).not.toBeNull());
 });
+
+// Nothing to keep: a row left here would show as "Diagnosis ready" with no diagnosis in it.
+test('no clear problem in the live flow: Done keeps nothing', async () => {
+  server.answers = [{ status: 200, body: { ...SICK_BODY, diseases: [], question: null } }];
+  const view = await shoot();
+  await screen.findByRole('header', { name: "We couldn't find a clear problem" });
+  await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+  await waitFor(() => expect(view).toHavePathname('/plants'));
+  await waitFor(async () => expect((await scans()).filter((row) => row.deleted_at === null)).toEqual([]));
+  expect(screen.queryByRole('button', { name: /Diagnosis ready/ })).toBeNull();
+});
