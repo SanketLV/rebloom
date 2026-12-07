@@ -13,7 +13,7 @@ import type {
 import { deleteCachedPhoto } from '@/photos/photos';
 
 // Where the scan's row stands (kindwise-diagnosis plan D5): none (nothing written), pending (sent,
-// no result yet), ready (result here, not saved), done (saved or feedback given).
+// no result yet), ready (result here, not saved), done (saved as a plant).
 export type ScanStage = 'none' | 'pending' | 'ready' | 'done';
 
 // One scan, from the shutter to Save. Lives only while the scan modal is open.
@@ -50,7 +50,8 @@ export type ScanSession = {
   // Puts earlier answers back (an edit the user backed out of).
   restoreAnswers(answers: Answers, questionAnswer?: QuestionAnswer): void;
   markPhotoStored(): void;
-  markPersisted(): void;
+  // 'ready': the scan is stored but is not a plant yet (feedback).
+  markPersisted(stage?: 'ready' | 'done'): void;
   setRejected(rejected: boolean): void;
   // The stored photo and pending row exist (written before the photo is sent). Only for `scanId`:
   // a late call for a scan the user already replaced changes nothing.
@@ -66,6 +67,7 @@ export type ScanSession = {
     diagnosis: Diagnosis | null;
     answers?: Answers;
     questionAnswer?: QuestionAnswer;
+    rejected?: boolean;
   }): void;
 };
 
@@ -174,8 +176,8 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     setRejected(rejected) {
       update((current) => ({ ...current, rejected }));
     },
-    markPersisted() {
-      update((current) => ({ ...current, persisted: true, stage: 'done' }));
+    markPersisted(stage = 'done') {
+      update((current) => ({ ...current, persisted: true, stage }));
     },
     markPending(scanId) {
       update((current) =>
@@ -195,7 +197,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
         return { ...current, stage: 'none', persisted: false, photoStored: false };
       });
     },
-    resume({ scanId, photo, diagnosis, answers = {}, questionAnswer }) {
+    resume({ scanId, photo, diagnosis, answers = {}, questionAnswer, rejected }) {
       // Answered before: the result is ready to show.
       const answered = Object.keys(answers).length > 0 || questionAnswer !== undefined;
       update((current) => {
@@ -207,6 +209,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
           diagnosis,
           answers,
           questionAnswer,
+          rejected,
           result: diagnosis && answered ? rerank(diagnosis, answers, questionAnswer) : null,
           persisted: true,
           photoStored: true,

@@ -247,7 +247,7 @@ describe('pending and ready scans', () => {
   test('ready never touches a scan that was already saved', async () => {
     await pending();
     await markReady(db, 'scan-1', KW, T2);
-    await persistScan(db, { ...scan({ diagnoserId: 'kindwise-v1' }), modelResult: KW.candidates, finalResult: KW.candidates, questionAnswer: 'yes' }, T3);
+    await persistScan(db, { ...scan({ plantId: 'p1', diagnoserId: 'kindwise-v1' }), modelResult: KW.candidates, finalResult: KW.candidates, questionAnswer: 'yes' }, T3);
     await markReady(db, 'scan-1', { ...KW, candidates: [] }, T3);
     const [row] = await rows(db, 'scans');
     expect(row.status).toBe('done');
@@ -264,8 +264,38 @@ describe('pending and ready scans', () => {
   });
 
   test('a scan saved straight away (fake diagnoser) is done', async () => {
-    await persistScan(db, scan(), T1);
+    await persistScan(db, scan({ plantId: 'p1' }), T1);
     expect((await rows(db, 'scans'))[0].status).toBe('done');
+  });
+
+  test('feedback alone does not save a scan: it stays ready until it has a plant', async () => {
+    await persistScan(db, scan(), T1);
+    expect((await rows(db, 'scans'))[0].status).toBe('ready');
+    await persistScan(db, scan({ plantId: 'p1' }), T2);
+    expect((await rows(db, 'scans'))[0].status).toBe('done');
+    // Feedback written after the save carries no plant, and the scan stays saved.
+    await persistScan(db, scan(), T3);
+    expect((await rows(db, 'scans'))[0]).toMatchObject({ status: 'done', plant_id: 'p1' });
+  });
+
+  test('getScan says whether the live feedback rejected the diagnosis', async () => {
+    await persistScan(db, scan(), T1);
+    expect((await getScan(db, 'scan-1'))?.rejected).toBe(false);
+    await replaceFeedback(db, { id: 'f1', scanId: 'scan-1', verdict: 'no', userGuess: null }, T2);
+    expect((await getScan(db, 'scan-1'))?.rejected).toBe(true);
+    await replaceFeedback(db, { id: 'f2', scanId: 'scan-1', verdict: 'yes', userGuess: null }, T3);
+    expect((await getScan(db, 'scan-1'))?.rejected).toBe(false);
+  });
+
+  test('removing an unsaved scan removes its feedback too; a saved one keeps it', async () => {
+    await persistScan(db, scan(), T1);
+    await persistScan(db, scan({ id: 'kept', plantId: 'p1' }), T1);
+    await replaceFeedback(db, { id: 'f1', scanId: 'scan-1', verdict: 'no', userGuess: null }, T1);
+    await replaceFeedback(db, { id: 'f2', scanId: 'kept', verdict: 'no', userGuess: null }, T1);
+    await discardScan(db, 'scan-1', T2);
+    await discardScan(db, 'kept', T2);
+    const live = await db.getAllAsync('SELECT id FROM scan_feedback WHERE deleted_at IS NULL', []);
+    expect(live).toEqual([{ id: 'f2' }]);
   });
 
   test('discard soft-deletes an unsaved scan and returns its photo; never a saved one', async () => {
@@ -275,7 +305,7 @@ describe('pending and ready scans', () => {
     expect(await getScan(db, 'scan-1')).toBeNull();
     expect(await discardScan(db, 'scan-1', T3)).toBeNull();
 
-    await persistScan(db, scan({ id: 'saved', photoPath: 'photos/saved.jpg' }), T1);
+    await persistScan(db, scan({ id: 'saved', plantId: 'p1', photoPath: 'photos/saved.jpg' }), T1);
     expect(await discardScan(db, 'saved', T2)).toBeNull();
     expect((await rows(db, 'scans')).find((r) => r.id === 'saved')?.deleted_at).toBeNull();
   });
@@ -319,7 +349,7 @@ describe('answers on a ready scan', () => {
 
   test('never change a saved scan', async () => {
     await ready();
-    await persistScan(db, { ...scan({ diagnoserId: 'kindwise-v1' }), answers: { light: 'light_low' } }, T2);
+    await persistScan(db, { ...scan({ plantId: 'p1', diagnoserId: 'kindwise-v1' }), answers: { light: 'light_low' } }, T2);
     await saveAnswers(db, 'scan-1', { light: 'light_medium' }, null, T3);
     expect((await getScan(db, 'scan-1'))?.answers).toEqual({ light: 'light_low' });
   });

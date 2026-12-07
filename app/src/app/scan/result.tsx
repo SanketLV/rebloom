@@ -135,7 +135,7 @@ export default function ResultScreen() {
     await saveFeedback(db, session.state, feedback);
     session.setRejected(feedback.verdict === 'no');
     session.markPhotoStored();
-    session.markPersisted();
+    session.markPersisted('ready');
   };
 
   return (

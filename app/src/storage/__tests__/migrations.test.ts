@@ -1,3 +1,5 @@
+import * as fc from 'fast-check';
+
 import { createTestDb } from '@/testing/sqljs';
 
 import { migrate, MIGRATIONS, SCHEMA_VERSION } from '../migrations';
@@ -23,7 +25,7 @@ test('creates plants, scans and scan_feedback and sets user_version', async () =
   expect(await db.getFirstAsync('PRAGMA user_version', [])).toEqual({
     user_version: SCHEMA_VERSION,
   });
-  expect(SCHEMA_VERSION).toBe(2);
+  expect(SCHEMA_VERSION).toBe(3);
 });
 
 test('every table has a TEXT id primary key, timestamps and a soft-delete column', async () => {
@@ -97,7 +99,7 @@ test('running it again changes nothing and keeps data', async () => {
   );
   await migrate(db);
   expect(await db.getAllAsync('SELECT id FROM plants', [])).toEqual([{ id: 'p1' }]);
-  expect(await db.getFirstAsync('PRAGMA user_version', [])).toEqual({ user_version: 2 });
+  expect(await db.getFirstAsync('PRAGMA user_version', [])).toEqual({ user_version: SCHEMA_VERSION });
 });
 
 test('a scan can have only one live feedback row; soft-deleted ones do not count', async () => {
@@ -147,3 +149,57 @@ test('scans saved under version 1 survive migration 2 unchanged, as done', async
     owner_id: null,
   });
 });
+
+// A database as version 2 left it: feedback on an unsaved scan marked it done, which hid it.
+async function atVersion2() {
+  const db = await createTestDb();
+  await db.execAsync(MIGRATIONS[0]);
+  await db.execAsync(MIGRATIONS[1]);
+  await db.execAsync('PRAGMA user_version = 2');
+  return db;
+}
+
+type Seed = { plant: string | null; status: string; deleted: string | null };
+
+async function seed(db: Awaited<ReturnType<typeof atVersion2>>, rows: Seed[]) {
+  for (const [i, row] of rows.entries()) {
+    await db.runAsync(
+      `INSERT INTO scans (id, plant_id, photo_path, diagnoser_id, model_result, answers, final_result,
+         low_confidence, status, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, 'kindwise-v1', '[]', '{}', '[]', 0, ?, 't', 't', ?)`,
+      [`s${i}`, row.plant, `photos/s${i}.jpg`, row.status, row.deleted],
+    );
+  }
+}
+
+const all = (db: Awaited<ReturnType<typeof atVersion2>>) =>
+  db.getAllAsync<Record<string, unknown>>('SELECT * FROM scans ORDER BY id', []);
+
+test('migration 3 brings back unsaved scans that feedback had hidden', async () => {
+  const db = await atVersion2();
+  await seed(db, [{ plant: null, status: 'done', deleted: null }]);
+  await migrate(db);
+  expect((await all(db))[0].status).toBe('ready');
+});
+
+test('property: migration 3 changes only the status of live, plant-less, done scans', async () => {
+  const row = fc.record({
+    plant: fc.constantFrom('p1', null),
+    status: fc.constantFrom('pending', 'ready', 'done'),
+    deleted: fc.constantFrom('t', null),
+  });
+  await fc.assert(
+    fc.asyncProperty(fc.array(row, { maxLength: 12 }), async (rows) => {
+      const db = await atVersion2();
+      await seed(db, rows);
+      const before = await all(db);
+      await migrate(db);
+      const hidden = (r: Record<string, unknown>) =>
+        r.status === 'done' && r.plant_id === null && r.deleted_at === null;
+      expect(await all(db)).toEqual(
+        before.map((r) => (hidden(r) ? { ...r, status: 'ready' } : r)),
+      );
+    }),
+    { numRuns: 200 },
+  );
+}, 60_000);
