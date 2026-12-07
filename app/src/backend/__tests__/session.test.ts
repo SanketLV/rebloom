@@ -970,6 +970,26 @@ describe('late sign-ins (real client)', () => {
     expect(await first).toEqual({ ok: false, error: 'unknown' });
   });
 
+  // PR #47 review: the older attempt's sign-up must not join the newer attempt's pending restore.
+  test('two overlapping restores of a dead stash: the older scan still gets an anonymous account', async () => {
+    await stashAnonymous(3600);
+    const firstRestore = server.holdNext('user', { mode: 'rejected' });
+    const older = ensureScanSession();
+    await until(firstRestore.arrived);
+    // A wrong email code signs nobody in, but it overtakes the first restore.
+    server.holdNext('verify', { mode: 'rejected' }).release();
+    expect((await signInByEmail()).ok).toBe(false);
+    const secondRestore = server.holdNext('user', { mode: 'rejected' });
+    const newer = ensureScanSession();
+    await until(secondRestore.arrived);
+
+    firstRestore.release();
+    await flush();
+    secondRestore.release();
+
+    expect(await older).toMatchObject({ ok: true, value: { isAnonymous: true } });
+    expect(await newer).toMatchObject({ ok: true, value: { isAnonymous: true } });  });
+
   test('a restart after a late anonymous answer: the email account', async () => {
     const signup = server.holdNext('signup');
     const scan = ensureScanSession();

@@ -582,9 +582,10 @@ let ensuring: Promise<Result<SessionUser>> | null = null;
 let ensuringAt = 0;
 
 // A scan's own sign-in (restore or anonymous sign-up). A retry waits for the one in flight: on a
-// network slower than the limit, a new one each time would mean none ever lands.
-function scanSignIn(start: () => Promise<AuthResult>) {
-  const run = joinSignIn('scan', () => commitSignIn(start()));
+// network slower than the limit, a new one each time would mean none ever lands. Each kind has its
+// own key: an attempt that wants a sign-up must not be handed another attempt's restore.
+function scanSignIn(kind: 'restore' | 'sign-up', start: () => Promise<AuthResult>) {
+  const run = joinSignIn(`scan ${kind}`, () => commitSignIn(start()));
   ensuringAt = signInSequence;
   return timed(run);
 }
@@ -610,9 +611,10 @@ async function accountForScan(): Promise<Result<SessionUser | null>> {
 /**
  * A session to send a scan with: the current one; else the anonymous one kept aside at an email
  * sign-in; else a new anonymous account. Only called when a scan is sent (or My Plants finishes
- * pending scans), never at app start. Calls at the same time share one attempt (unless a newer
- * sign-in or a sign-out overtook it), so two scans never make two accounts, and a scan never
- * overtakes a sign-in the user started.
+ * pending scans), never at app start. Calls at the same time share one attempt, so two scans don't
+ * make two accounts, and a scan never overtakes a sign-in the user started. A newer sign-in (even a
+ * wrong code) or a sign-out ends the sharing: the overtaken attempt can't store its session, so the
+ * next scan starts its own, which can leave an unused anonymous account on the server.
  */
 export function ensureScanSession(): Promise<Result<SessionUser>> {
   if (ensuring && ensuringAt === signInSequence) return ensuring;
@@ -625,7 +627,7 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
 
     const stash = readStash();
     if (stash) {
-      const restored = await scanSignIn(() => supabase.auth.setSession(stash));
+      const restored = await scanSignIn('restore', () => supabase.auth.setSession(stash));
       if (restored.ok) {
         dropStash();
         return restored;
@@ -636,7 +638,7 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
       const now = await accountForScan();
       if (!now.ok || now.value) return now as Result<SessionUser>;
     }
-    return scanSignIn(() => supabase.auth.signInAnonymously());
+    return scanSignIn('sign-up', () => supabase.auth.signInAnonymously());
   })().finally(() => {
     if (ensuring === attempt) ensuring = null;
   });
