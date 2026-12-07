@@ -80,6 +80,8 @@ test('a sick plant: species, diseases, question; counted once; nothing private s
   assert.equal(body.is_plant.binary, true);
   assert.equal(body.species[0].name, 'Monstera deliciosa');
   assert.equal(body.diseases[0].name, 'water excess or uneven watering');
+  assert.equal(body.diseases[0].description, 'Too much water.');
+  assert.deepEqual(body.diseases[0].treatment.prevention, ['Let the soil dry.']);
   assert.deepEqual(body.question.yes, { id: 'd1', name: 'water excess or uneven watering' });
   assert.equal(body.scans_left, 2);
   assert.match(body.resets_at, /^\d{4}-\d{2}-01T00:00:00(\.0+)?(Z|\+00:00)$/);
