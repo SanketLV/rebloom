@@ -96,7 +96,7 @@ test('a sick plant: Kindwise question first, then ours; the real result; saved w
   expect(screen.getByText('2 free scans left this month')).toBeOnTheScreen();
   expect(screen.queryByText('Demo')).toBeNull();
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Save to My Plants' }));
+  await fireEvent.press(screen.getByText('Save to My Plants'));
   expect(screen.getByLabelText('Name').props.value).toBe('Swiss cheese plant');
   await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
   await waitFor(() => expect(view).toHavePathname('/plants'));
@@ -218,10 +218,12 @@ test('a retake of a scan still waiting removes it, and the server copy', async (
 });
 
 // Last: after this manual dismiss the test router can't open the camera again.
-test('closing a result without saving removes the scan and its stored photo', async () => {
+test('closing a scan with an unsaved result keeps it and its stored photo for My Plants', async () => {
   const view = await shoot();
   await waitFor(() => expect(view).toHavePathname('/scan/questions'));
   await act(async () => router.dismissTo('/plants'));
-  await waitFor(async () => expect((await scans())[0].deleted_at).not.toBeNull());
-  expect(fakeFs.under(`${DOCUMENT}/photos`)).toEqual([]);
+  expect(await screen.findByRole('button', { name: /Diagnosis ready · See result/ })).toBeOnTheScreen();
+  const [row] = await scans();
+  expect(row.deleted_at).toBeNull();
+  expect(fakeFs.has(`${DOCUMENT}/${row.photo_path}`)).toBe(true);
 });
