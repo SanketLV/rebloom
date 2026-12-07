@@ -95,33 +95,36 @@ test('property: never throws, never borrows another disease, never drops the uns
 
 test('property: any stored JSON gives a safe view or none', () => {
   const id = fc.constantFrom('d1', 'd2', '__proto__', 'constructor');
-  const value = fc.anything({ maxDepth: 2 });
-  const near = (record: fc.Arbitrary<unknown>) =>
-    fc.oneof(fc.string(), fc.json(), record.map((v) => JSON.stringify(v) ?? ''));
-  const storedResult = near(
+  const junk = fc.anything({ maxDepth: 2 });
+  // Mostly well formed, so runs get past the parsers; junk stays the minority.
+  const mostly = (good: fc.Arbitrary<unknown>) =>
+    fc.oneof({ weight: 9, arbitrary: good }, { weight: 1, arbitrary: junk });
+  const stored = (record: fc.Arbitrary<unknown>) =>
+    fc.oneof(
+      { weight: 1, arbitrary: fc.string() },
+      { weight: 1, arbitrary: fc.json() },
+      { weight: 8, arbitrary: record.map((v) => JSON.stringify(v) ?? '') },
+    );
+  const storedResult = stored(
     fc.array(
-      fc.record(
-        {
-          condition_id: fc.constantFrom('overwatering', 'healthy', null, 'nonsense'),
-          confidence: fc.oneof(fc.double(), value),
-          disease: fc.oneof(
-            fc.record({ id, name: fc.string(), description: fc.oneof(fc.string(), value) }),
-            value,
-          ),
-        },
-        { requiredKeys: ['condition_id', 'confidence'] },
-      ),
-      { maxLength: 3 },
+      fc.record({
+        condition_id: fc.constantFrom('overwatering', 'healthy', null, 'nonsense'),
+        confidence: mostly(fc.double({ min: 0, max: 1, noNaN: true })),
+        disease: mostly(fc.record({ id, name: fc.string(), description: fc.string() })),
+      }),
+      { minLength: 1, maxLength: 1 },
     ),
   );
-  const list = fc.oneof(fc.array(fc.oneof(fc.string(), value), { maxLength: 3 }), value);
-  const storedNotes = near(
-    fc.dictionary(
-      id,
-      fc.oneof(fc.record({ biological: list, prevention: list, chemical: list }), value),
-    ),
+  const list = mostly(fc.array(fc.string({ minLength: 1 }), { maxLength: 3 }));
+  const storedNotes = stored(
+    fc.dictionary(id, mostly(fc.record({ biological: list, prevention: list, chemical: list })), {
+      minKeys: 2,
+    }),
   );
 
+  // A property whose runs are all filtered out proves nothing, so count the ones that matter.
+  let sickWithNotes = 0;
+  let healthyWithNotes = 0;
   fc.assert(
     fc.property(storedResult, storedNotes, fc.boolean(), (result, raw, unsure) => {
       const [top] = parseCandidates(result);
@@ -129,12 +132,14 @@ test('property: any stored JSON gives a safe view or none', () => {
       const map = treatmentFrom(parseJson(raw));
       const view = treatmentView(top, map, unsure);
       const key = top.disease?.id;
-      const own =
-        top.conditionId !== 'healthy' &&
-        key !== undefined &&
-        Object.prototype.hasOwnProperty.call(map, key)
-          ? map[key]
-          : notes();
+      const found =
+        key !== undefined && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : notes();
+      const healthy = top.conditionId === 'healthy';
+      const own = healthy ? notes() : found;
+      if (Object.values(found).flat().length > 0) {
+        if (healthy) healthyWithNotes += 1;
+        else sickWithNotes += 1;
+      }
       expect([view.natural, view.prevention, view.chemical]).toEqual([
         own.biological,
         own.prevention,
@@ -147,4 +152,6 @@ test('property: any stored JSON gives a safe view or none', () => {
     }),
     { numRuns: 1000 },
   );
+  expect(sickWithNotes).toBeGreaterThan(100);
+  expect(healthyWithNotes).toBeGreaterThan(30);
 });
