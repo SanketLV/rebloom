@@ -1,6 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { markVerdict } from '@/diagnosis/rejection';
 import { applyAnswers, applyQuestionAnswer } from '@/diagnosis/rerank';
 import type {
   Answer,
@@ -35,6 +36,8 @@ export type ScanState = {
   // The photo has been copied to document/photos/.
   photoStored: boolean;
   stage: ScanStage;
+  // The user answered "No" to "Was this right?". Only the treatment plan reads it.
+  rejected?: boolean;
 };
 
 export type ScanSession = {
@@ -49,6 +52,7 @@ export type ScanSession = {
   restoreAnswers(answers: Answers, questionAnswer?: QuestionAnswer): void;
   markPhotoStored(): void;
   markPersisted(): void;
+  setRejected(rejected: boolean): void;
   // The stored photo and pending row exist (written before the photo is sent). Only for `scanId`:
   // a late call for a scan the user already replaced changes nothing.
   markPending(scanId: string): void;
@@ -167,6 +171,18 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     },
     markPhotoStored() {
       update((current) => ({ ...current, photoStored: true }));
+    },
+    setRejected(rejected) {
+      update((current) => {
+        const { diagnosis, result } = current;
+        if (!diagnosis || !result) return { ...current, rejected };
+        return {
+          ...current,
+          rejected,
+          diagnosis: markVerdict(diagnosis, result, rejected),
+          result: markVerdict(result, result, rejected),
+        };
+      });
     },
     markPersisted() {
       update((current) => ({ ...current, persisted: true, stage: 'done' }));

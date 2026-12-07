@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -35,11 +35,15 @@ export default function MyPlantsScreen() {
   // The scan whose Remove was tapped, until the user confirms or cancels.
   const [removing, setRemoving] = useState<UnfinishedScan | null>(null);
 
+  // One plan per tap, even a double one. Cleared when the list is shown again.
+  const opening = useRef(false);
+
   // Reload whenever the tab comes into view, e.g. right after a save. Then finish scans whose call
   // was cut off, and reload if any changed. Only here: an app start sends nothing.
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      opening.current = false;
       const read = () =>
         Promise.all([listPlants(db), listUnfinishedScans(db)]).then(
           ([plants, unfinished]) => active && setLoad({ status: 'ready', plants, unfinished }),
@@ -65,6 +69,11 @@ export default function MyPlantsScreen() {
   };
   const open = (scan: UnfinishedScan) =>
     router.push({ pathname: '/scan/resume', params: { id: scan.id } });
+  const openPlan = (plant: PlantSummary) => {
+    if (opening.current) return;
+    opening.current = true;
+    router.push({ pathname: '/plant/[id]', params: { id: plant.id } });
+  };
   const remove = (scan: UnfinishedScan) => {
     setRemoving(null);
     setLoad((current) =>
@@ -90,7 +99,7 @@ export default function MyPlantsScreen() {
         <FlatList
           data={load.plants}
           keyExtractor={(plant) => plant.id}
-          renderItem={({ item }) => <PlantRow plant={item} />}
+          renderItem={({ item }) => <PlantRow plant={item} onOpen={() => openPlan(item)} />}
           ListHeaderComponent={
             <View style={styles.headerBlock}>
               {header}

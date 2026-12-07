@@ -1,0 +1,86 @@
+import { Redirect, useLocalSearchParams } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo, ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+
+import { Button } from '@/components/Button';
+import { isDemoDiagnoser } from '@/diagnosis/confidence';
+import { goBackOr, useAndroidBackOr } from '@/lib/goBack';
+import { photoUri } from '@/photos/photos';
+import { TreatmentFrame, TreatmentPlan } from '@/plants/components/TreatmentPlan';
+import { treatmentView } from '@/plants/treatmentView';
+import { getPlantPlan, type PlantPlan } from '@/storage/plantsRepo';
+import { colors, spacing, type } from '@/theme/tokens';
+
+const FAILED = "Couldn't open this plant";
+
+type Load =
+  | { status: 'loading' }
+  | { status: 'failed' }
+  | { status: 'missing' }
+  | { status: 'ready'; plan: PlantPlan };
+
+// The treatment plan of a saved plant's latest scan. Outside the scan stack, so it starts no scan.
+export default function PlantPlanScreen() {
+  const db = useSQLiteContext();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [load, setLoad] = useState<Load>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  useAndroidBackOr('/plants');
+
+  useEffect(() => {
+    let active = true;
+    getPlantPlan(db, id).then(
+      (plan) => active && setLoad(plan ? { status: 'ready', plan } : { status: 'missing' }),
+      () => active && setLoad({ status: 'failed' }),
+    );
+    return () => {
+      active = false;
+    };
+  }, [db, id, attempt]);
+
+  // iOS has no live regions. Retry passes through 'loading', so a second failure is said again.
+  useEffect(() => {
+    if (load.status === 'failed') AccessibilityInfo.announceForAccessibility(FAILED);
+  }, [load.status]);
+
+  if (load.status === 'missing') return <Redirect href="/plants" />;
+
+  const retry = () => {
+    setLoad({ status: 'loading' });
+    setAttempt((n) => n + 1);
+  };
+
+  return (
+    <TreatmentFrame onBack={() => goBackOr('/plants')}>
+      {load.status === 'ready' ? (
+        <TreatmentPlan
+          view={treatmentView(load.plan.candidate, load.plan.treatment, load.plan.unsure)}
+          photoUri={photoUri(load.plan.photoPath)}
+          subject={load.plan.name}
+          scannedAt={load.plan.scannedAt}
+          demo={isDemoDiagnoser(load.plan.diagnoserId)}
+          rejected={load.plan.rejected}
+        />
+      ) : (
+        <View style={styles.middle}>
+          {load.status === 'loading' ? (
+            <ActivityIndicator color={colors.primary} accessibilityLabel="Opening your plant" />
+          ) : (
+            <>
+              <Text accessibilityRole="alert" style={[type.title, styles.error]}>
+                {FAILED}
+              </Text>
+              <Button label="Try again" onPress={retry} />
+            </>
+          )}
+        </View>
+      )}
+    </TreatmentFrame>
+  );
+}
+
+const styles = StyleSheet.create({
+  middle: { flex: 1, justifyContent: 'center', padding: spacing.xl, gap: spacing.lg },
+  error: { color: colors.text, textAlign: 'center' },
+});

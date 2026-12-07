@@ -46,7 +46,12 @@ export type FeedbackInput = {
 export type ScanStatus = 'pending' | 'ready' | 'done';
 
 type StoredDisease = { id: string; name: string; common_names: string[]; description: string | null };
-type StoredCandidate = { condition_id: ConditionId | null; confidence: number; disease?: StoredDisease };
+type StoredCandidate = {
+  condition_id: ConditionId | null;
+  confidence: number;
+  disease?: StoredDisease;
+  rejected?: true;
+};
 
 const toStoredDisease = (d: Disease): StoredDisease => ({
   id: d.id,
@@ -61,6 +66,7 @@ const toStored = (candidates: Candidate[]): string =>
       condition_id: c.conditionId,
       confidence: c.confidence,
       ...(c.disease ? { disease: toStoredDisease(c.disease) } : {}),
+      ...(c.rejected ? { rejected: true as const } : {}),
     })),
   );
 
@@ -95,10 +101,11 @@ export function parseCandidates(raw: string): Candidate[] {
       if (typeof c?.confidence !== 'number' || !Number.isFinite(c.confidence)) return [];
       const disease = c.disease === undefined ? null : readDisease(c.disease);
       if (c.disease !== undefined && !disease) return [];
+      const rejected = c.rejected === true ? { rejected: true as const } : {};
       if (isConditionId(c.condition_id)) {
-        out.push({ conditionId: c.condition_id, confidence: c.confidence, ...(disease ? { disease } : {}) });
+        out.push({ conditionId: c.condition_id, confidence: c.confidence, ...(disease ? { disease } : {}), ...rejected });
       } else if (c.condition_id === null && disease) {
-        out.push({ conditionId: null, confidence: c.confidence, disease });
+        out.push({ conditionId: null, confidence: c.confidence, disease, ...rejected });
       } else {
         return [];
       }
@@ -109,7 +116,7 @@ export function parseCandidates(raw: string): Candidate[] {
   }
 }
 
-const parseJson = (raw: string | null): unknown => {
+export const parseJson = (raw: string | null): unknown => {
   if (!raw) return null;
   try {
     return JSON.parse(raw);

@@ -1,7 +1,15 @@
-import type { Candidate } from '@/diagnosis/types';
+import { treatmentFrom } from '@/diagnosis/kindwiseMap';
+import { isRejected } from '@/diagnosis/rejection';
+import type { Candidate, Treatment } from '@/diagnosis/types';
 
 import type { Db } from './db';
-import { parseCandidates, type ScanStatus } from './scansRepo';
+import { parseCandidates, parseJson, type ScanStatus } from './scansRepo';
+
+// The newest scan of plant `p` that hasn't been removed.
+const LATEST_SCAN = `SELECT id FROM scans
+  WHERE plant_id = p.id AND deleted_at IS NULL
+  ORDER BY created_at DESC, id DESC
+  LIMIT 1`;
 
 export type PlantInput = { id: string; name: string; room: string | null };
 
@@ -39,12 +47,7 @@ export async function listPlants(db: Db): Promise<PlantSummary[]> {
   const rows = await db.getAllAsync<Row>(
     `SELECT p.id, p.name, p.room, p.created_at, s.photo_path, s.final_result, s.diagnoser_id
      FROM plants p
-     LEFT JOIN scans s ON s.id = (
-       SELECT id FROM scans
-       WHERE plant_id = p.id AND deleted_at IS NULL
-       ORDER BY created_at DESC, id DESC
-       LIMIT 1
-     )
+     LEFT JOIN scans s ON s.id = (${LATEST_SCAN})
      WHERE p.deleted_at IS NULL
      ORDER BY p.created_at DESC, p.id DESC`,
     [],
@@ -58,6 +61,55 @@ export async function listPlants(db: Db): Promise<PlantSummary[]> {
     candidate: row.final_result ? (parseCandidates(row.final_result)[0] ?? null) : null,
     diagnoserId: row.diagnoser_id,
   }));
+}
+
+// What the treatment plan of a saved plant is built from.
+export type PlantPlan = {
+  name: string;
+  photoPath: string;
+  scannedAt: string;
+  diagnoserId: string;
+  candidate: Candidate;
+  treatment: Record<string, Treatment>;
+  unsure: boolean;
+  // The user said "No" to the problem on top.
+  rejected: boolean;
+};
+
+// Null when there is nothing to show: unknown or removed plant, no scan, or an unreadable result.
+export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null> {
+  const row = await db.getFirstAsync<{
+    name: string;
+    photo_path: string;
+    created_at: string;
+    diagnoser_id: string;
+    final_result: string;
+    treatment: string | null;
+    low_confidence: number;
+    verdict: string | null;
+  }>(
+    `SELECT p.name, s.photo_path, s.created_at, s.diagnoser_id, s.final_result, s.treatment,
+       s.low_confidence, f.verdict
+     FROM plants p
+     JOIN scans s ON s.id = (${LATEST_SCAN})
+     LEFT JOIN scan_feedback f ON f.scan_id = s.id AND f.deleted_at IS NULL
+     WHERE p.id = ? AND p.deleted_at IS NULL`,
+    [id],
+  );
+  const candidates = row ? parseCandidates(row.final_result) : [];
+  const candidate = candidates[0];
+  if (!row || !candidate) return null;
+  return {
+    name: row.name,
+    photoPath: row.photo_path,
+    scannedAt: row.created_at,
+    diagnoserId: row.diagnoser_id,
+    candidate,
+    treatment: treatmentFrom(parseJson(row.treatment)),
+    // Anything but a clear "no" counts as unsure.
+    unsure: row.low_confidence !== 0,
+    rejected: isRejected(candidates, row.verdict === 'no'),
+  };
 }
 
 // Rooms already used, for the Save sheet's chips.
