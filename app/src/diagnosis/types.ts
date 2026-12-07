@@ -23,7 +23,13 @@ export type Condition = {
 export type Disease = { id: string; name: string; commonNames: string[]; description: string | null };
 
 // `conditionId` is one of our 7, or null for a Kindwise disease we don't map (then `disease` is set).
-export type Candidate = { conditionId: ConditionId | null; confidence: number; disease?: Disease };
+// `rejected`: the user said "No" to this problem. It stays with the problem when answers re-rank.
+export type Candidate = {
+  conditionId: ConditionId | null;
+  confidence: number;
+  disease?: Disease;
+  rejected?: true;
+};
 
 export type Species = { name: string; commonNames: string[]; probability: number };
 

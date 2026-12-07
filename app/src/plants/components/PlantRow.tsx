@@ -1,5 +1,6 @@
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { ChevronRightIcon } from '@/components/icons';
 import { candidateName } from '@/diagnosis/conditions';
 import { isDemoDiagnoser } from '@/diagnosis/confidence';
 import { photoUri } from '@/photos/photos';
@@ -7,16 +8,17 @@ import { DemoTag } from '@/scan/components/DemoTag';
 import type { PlantSummary } from '@/storage/plantsRepo';
 import { colors, radius, spacing, type } from '@/theme/tokens';
 
-// Saved date in the user's own format; stored as UTC.
-const savedOn = (iso: string) =>
-  new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(iso));
+import { formatDay } from '../formatDay';
 
 // One row of My Plants. Status badges and plant detail come with the My Plants spec.
-export function PlantRow({ plant }: { plant: PlantSummary }) {
+// A plant with a diagnosis is one button that opens its treatment plan.
+export function PlantRow({ plant, onOpen }: { plant: PlantSummary; onOpen: () => void }) {
   const condition = plant.candidate ? candidateName(plant.candidate) : null;
-  const details = [plant.room, `Saved ${savedOn(plant.createdAt)}`].filter(Boolean).join(' · ');
-  return (
-    <View testID="plant-row" style={styles.row}>
+  const demo = plant.diagnoserId !== null && isDemoDiagnoser(plant.diagnoserId);
+  const saved = formatDay(plant.createdAt);
+  const details = [plant.room, `Saved ${saved}`].filter(Boolean).join(' · ');
+  const content = (
+    <>
       {plant.photoPath ? (
         <Image
           source={{ uri: photoUri(plant.photoPath) }}
@@ -36,11 +38,31 @@ export function PlantRow({ plant }: { plant: PlantSummary }) {
             <Text style={[type.chip, styles.condition]} numberOfLines={1}>
               {condition}
             </Text>
-            {plant.diagnoserId && isDemoDiagnoser(plant.diagnoserId) && <DemoTag />}
+            {demo && <DemoTag />}
           </View>
         )}
       </View>
-    </View>
+      {condition && <ChevronRightIcon color={colors.textSecondary} size={20} />}
+    </>
+  );
+
+  if (!condition) {
+    return (
+      <View testID="plant-row" style={styles.row}>
+        {content}
+      </View>
+    );
+  }
+  const said = [plant.name, plant.room, `saved ${saved}`, condition, demo && 'demo diagnosis'];
+  return (
+    <Pressable
+      testID="plant-row"
+      onPress={onOpen}
+      accessibilityRole="button"
+      accessibilityLabel={`${said.filter(Boolean).join(', ')}. Opens treatment plan`}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+      {content}
+    </Pressable>
   );
 }
 
@@ -55,6 +77,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.line,
   },
+  pressed: { backgroundColor: colors.line },
   photo: { width: 64, height: 64, borderRadius: radius.sm, backgroundColor: colors.photoBg },
   text: { flex: 1, gap: 2 },
   name: { color: colors.text, fontFamily: type.button.fontFamily },

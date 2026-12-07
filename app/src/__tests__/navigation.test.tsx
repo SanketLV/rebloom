@@ -87,14 +87,11 @@ describe('cold link with no history', () => {
     expect(await screen.findByRole('tab', { name: 'Today' })).toBeSelected();
   });
 
-  test('Back on /scan/treatment goes to Today', async () => {
+  // No scan in progress, so there is no plan to show.
+  test('/scan/treatment lands on My Plants', async () => {
     await renderRouter('./src/app', { initialUrl: '/scan/treatment' });
-    const back = await screen.findByRole('button', { name: 'Back' });
-    expect(screen).toHavePathname('/scan/treatment');
-
-    await fireEvent.press(back);
-    expect(screen).toHavePathname('/');
-    expect(await screen.findByRole('tab', { name: 'Today' })).toBeSelected();
+    expect(await screen.findByRole('tab', { name: 'My Plants' })).toBeSelected();
+    expect(screen).toHavePathname('/plants');
   });
 
   test('Settings has a Back button that goes to Today', async () => {
@@ -136,7 +133,6 @@ test('Settings opened from Today shows no fallback Back', async () => {
 describe('Android Back on a cold link', () => {
   test.each([
     ['/scan', 'button', 'Close camera'],
-    ['/scan/treatment', 'header', 'Treatment plan'],
     ['/settings', 'header', 'Settings'],
   ] as const)('%s goes to Today', async (initialUrl, role, name) => {
     await renderRouter('./src/app', { initialUrl });
