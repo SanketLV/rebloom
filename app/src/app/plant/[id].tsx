@@ -60,6 +60,7 @@ export default function PlantPlanScreen() {
           subject={load.plan.name}
           scannedAt={load.plan.scannedAt}
           demo={isDemoDiagnoser(load.plan.diagnoserId)}
+          rejected={load.plan.rejected}
         />
       ) : (
         <View style={styles.middle}>

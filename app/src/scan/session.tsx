@@ -35,6 +35,8 @@ export type ScanState = {
   // The photo has been copied to document/photos/.
   photoStored: boolean;
   stage: ScanStage;
+  // The user answered "No" to "Was this right?". Only the treatment plan reads it.
+  rejected?: boolean;
 };
 
 export type ScanSession = {
@@ -49,6 +51,7 @@ export type ScanSession = {
   restoreAnswers(answers: Answers, questionAnswer?: QuestionAnswer): void;
   markPhotoStored(): void;
   markPersisted(): void;
+  setRejected(rejected: boolean): void;
   // The stored photo and pending row exist (written before the photo is sent). Only for `scanId`:
   // a late call for a scan the user already replaced changes nothing.
   markPending(scanId: string): void;
@@ -167,6 +170,9 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     },
     markPhotoStored() {
       update((current) => ({ ...current, photoStored: true }));
+    },
+    setRejected(rejected) {
+      update((current) => ({ ...current, rejected }));
     },
     markPersisted() {
       update((current) => ({ ...current, persisted: true, stage: 'done' }));

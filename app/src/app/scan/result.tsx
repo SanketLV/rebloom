@@ -133,6 +133,7 @@ export default function ResultScreen() {
 
   const sendFeedback = async (feedback: Parameters<typeof saveFeedback>[2]) => {
     await saveFeedback(db, session.state, feedback);
+    session.setRejected(feedback.verdict === 'no');
     session.markPhotoStored();
     session.markPersisted();
   };

@@ -96,7 +96,7 @@ Notes are dots, not numbers: Kindwise's lists have no order in time, so numbers 
 | Only chemical | We don't have natural steps for this one yet. |
 | Healthy and sure | Title "Looks healthy"; card "Nothing to treat" / "No signs of disease or pests in this photo." |
 | Read failed | Couldn't open this plant · Try again |
-| Feedback was "no" (nice) | You said this diagnosis wasn't right. (`type.caption`, `colors.textSecondary`, under the title) |
+| Feedback was "no" | You said this diagnosis wasn't right. (`type.caption`, `colors.textSecondary`, under the title). Chemical hidden; no "Nothing to treat" |
 
 ### States
 

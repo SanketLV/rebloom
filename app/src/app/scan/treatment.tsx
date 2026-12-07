@@ -16,7 +16,7 @@ function speciesLine(result: Diagnosis): string | null {
 
 // The plan for the scan on screen; a saved plant's plan is /plant/[id].
 export default function TreatmentScreen() {
-  const { diagnosis, result, photo } = useScanSession().state;
+  const { diagnosis, result, photo, rejected = false } = useScanSession().state;
   useAndroidBackOr('/plants');
   // A deep link or a restart has no scan to show.
   if (!result || result.candidates.length === 0) return <Redirect href="/plants" />;
@@ -28,6 +28,7 @@ export default function TreatmentScreen() {
         photoUri={photo?.uri ?? null}
         subject={speciesLine(result)}
         demo={isDemoDiagnoser(result.diagnoserId)}
+        rejected={rejected}
       />
     </TreatmentFrame>
   );

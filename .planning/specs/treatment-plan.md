@@ -45,7 +45,7 @@ From a scan result or a saved plant, the user reaches the care notes for the dia
 
 ### Nice to have
 
-- If the user said the diagnosis was wrong (feedback `no`), a line above the notes says so.
+- Built: if the user's latest feedback on the scan is `no`, the plan says "You said this diagnosis wasn't right.", hides chemical treatment, and a healthy result no longer says there is nothing to treat.
 
 ### Out of scope
 

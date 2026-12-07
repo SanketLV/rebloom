@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import {
   Image,
   Pressable,
@@ -21,10 +21,17 @@ import { formatDay } from '../formatDay';
 // The header both routes share, also while a saved plant is loading or failed to load.
 export function TreatmentFrame({ onBack, children }: { onBack: () => void; children: ReactNode }) {
   const insets = useSafeAreaInsets();
+  // One Back per screen: a second tap before it closes would also pop the screen underneath.
+  const left = useRef(false);
+  const back = () => {
+    if (left.current) return;
+    left.current = true;
+    onBack();
+  };
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.top}>
-        <IconButton label="Back" onPress={onBack}>
+        <IconButton label="Back" onPress={back}>
           <ChevronLeftIcon color={colors.text} size={22} />
         </IconButton>
         <Text style={[type.bodyStrong, styles.text]}>Treatment plan</Text>
@@ -122,16 +129,20 @@ type Props = {
   subject: string | null;
   scannedAt?: string;
   demo: boolean;
+  // The user answered "No" to "Was this right?".
+  rejected: boolean;
 };
 
 // Artboard 08 Treatment, without the parts Kindwise has no data for (see the spec).
-export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo }: Props) {
+export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo, rejected }: Props) {
   const insets = useSafeAreaInsets();
   // Large text needs the full width, so the photo moves above it.
   const stacked = useWindowDimensions().fontScale > 1.3;
   const { title, healthy, unsure, natural, prevention, chemical, about } = view;
   const gentle = natural.length + prevention.length;
   const hasNotes = gentle + chemical.length > 0;
+  // No product advice for a problem the user says is wrong.
+  const shownChemical = rejected ? [] : chemical;
 
   return (
     <ScrollView
@@ -157,19 +168,23 @@ export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo }: Prop
             </Text>
           )}
           {demo && <DemoTag full />}
+          {rejected && (
+            <Text style={[type.caption, styles.muted]}>{"You said this diagnosis wasn't right."}</Text>
+          )}
         </View>
       </View>
 
       {unsure && (
         <View style={styles.unsure}>
           <Text style={[type.bodyStrong, styles.warning]}>{"We're not sure yet"}</Text>
-          <Text style={[type.small, styles.text]}>{unsureText(healthy, hasNotes)}</Text>
+          <Text style={[type.small, styles.text]}>{unsureText(healthy, gentle + shownChemical.length > 0)}</Text>
         </View>
       )}
 
       {healthy ? (
-        // An unsure healthy result never says there is nothing to treat.
-        !unsure && (
+        // An unsure or rejected healthy result never says there is nothing to treat.
+        !unsure &&
+        !rejected && (
           <View style={styles.healthy}>
             <Text accessibilityRole="header" style={[type.section, styles.healthyTitle]}>
               Nothing to treat
@@ -187,7 +202,7 @@ export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo }: Prop
           )}
           <CareCard title="Natural treatment" notes={natural} />
           <CareCard title="Care and prevention" notes={prevention} />
-          <Chemical notes={chemical} unsure={unsure} />
+          <Chemical notes={shownChemical} unsure={unsure} />
         </>
       )}
 

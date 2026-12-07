@@ -1,3 +1,5 @@
+import * as fc from 'fast-check';
+
 import { createTestDb, type TestDb } from '@/testing/sqljs';
 
 import { migrate } from '../migrations';
@@ -8,7 +10,14 @@ import {
   listRooms,
   listUnfinishedScans,
 } from '../plantsRepo';
-import { discardScan, insertPendingScan, markReady, persistScan, type ScanInput } from '../scansRepo';
+import {
+  discardScan,
+  insertPendingScan,
+  markReady,
+  persistScan,
+  replaceFeedback,
+  type ScanInput,
+} from '../scansRepo';
 
 const at = (minute: number) => `2026-10-24T10:${String(minute).padStart(2, '0')}:00.000Z`;
 
@@ -153,7 +162,45 @@ describe('getPlantPlan', () => {
       candidate: { conditionId: 'sunburn', confidence: 0.7 },
       treatment: { d1: { biological: ['Repot.'], prevention: [], chemical: [] } },
       unsure: false,
+      rejected: false,
     });
+  });
+
+  test('is rejected only while the live feedback says no', async () => {
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    const answer = (id: string, verdict: 'no' | 'yes' | 'not_sure') =>
+      replaceFeedback(db, { id, scanId: 's1', verdict, userGuess: null }, at(2));
+    await answer('f1', 'no');
+    expect((await getPlantPlan(db, 'p1'))?.rejected).toBe(true);
+    await answer('f2', 'yes');
+    expect((await getPlantPlan(db, 'p1'))?.rejected).toBe(false);
+    await answer('f3', 'not_sure');
+    expect((await getPlantPlan(db, 'p1'))?.rejected).toBe(false);
+  });
+
+  test('property: after any run of answers, only the last one counts', async () => {
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    let n = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom('yes' as const, 'no' as const, 'not_sure' as const), {
+          minLength: 1,
+          maxLength: 8,
+        }),
+        async (verdicts) => {
+          for (const verdict of verdicts) {
+            n += 1;
+            await replaceFeedback(
+              db,
+              { id: `f${n}`, scanId: 's1', verdict, userGuess: null },
+              at(2),
+            );
+          }
+          expect((await getPlantPlan(db, 'p1'))?.rejected).toBe(verdicts.at(-1) === 'no');
+        },
+      ),
+      { numRuns: 300 },
+    );
   });
 
   test('keeps a scan unsure when the model was, whatever the answers did', async () => {

@@ -26,7 +26,14 @@ const view = (part: Partial<TreatmentView> = {}): TreatmentView => ({
 
 const show = (part: Partial<TreatmentView> = {}, props: object = {}) =>
   render(
-    <TreatmentPlan view={view(part)} photoUri={null} subject="Turiya" demo={false} {...props} />,
+    <TreatmentPlan
+      view={view(part)}
+      photoUri={null}
+      subject="Turiya"
+      demo={false}
+      rejected={false}
+      {...props}
+    />,
   );
 
 const chemical = () =>
@@ -146,4 +153,31 @@ test.each([
   await show();
   expect(StyleSheet.flatten(screen.getByTestId('plan-heading').props.style).flexDirection).toBe(dir);
   expect(screen.getByRole('header', { name: 'Overwatering' }).props.maxFontSizeMultiplier).toBe(1.6);
+});
+
+const REJECTED = "You said this diagnosis wasn't right.";
+
+test('a diagnosis the user rejected says so and keeps chemical hidden', async () => {
+  await show({}, { rejected: true });
+  expect(screen.getByText(REJECTED)).toBeOnTheScreen();
+  expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.queryByText('Chemical treatment')).toBeNull();
+});
+
+test('rejected with only chemical notes never promises notes it hides', async () => {
+  await show({ natural: [], prevention: [], unsure: true }, { rejected: true });
+  expect(screen.getByText("We don't have natural steps for this one yet.")).toBeOnTheScreen();
+  expect(screen.getByText('A clearer photo may change this answer.')).toBeOnTheScreen();
+});
+
+test('a rejected healthy result never says there is nothing to treat', async () => {
+  await show(HEALTHY, { rejected: true });
+  expect(screen.getByText(REJECTED)).toBeOnTheScreen();
+  expect(screen.queryByText('Nothing to treat')).toBeNull();
+});
+
+test('an accepted diagnosis has no such line', async () => {
+  await show();
+  expect(screen.queryByText(REJECTED)).toBeNull();
 });

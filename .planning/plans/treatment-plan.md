@@ -142,5 +142,5 @@ Each task is one commit, test first (red, then green).
 
 ## Deferred
 
-- The "You said this diagnosis wasn't right" line (spec nice-to-have): it needs a feedback read on both paths. Add when someone asks for it.
+- Built after the break-test: the "You said this diagnosis wasn't right" line, with chemical hidden.
 - The "water excess or uneven watering" → "Overwatering" title mismatch: check against a real scan's notes before release.

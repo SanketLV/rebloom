@@ -71,6 +71,8 @@ export type PlantPlan = {
   candidate: Candidate;
   treatment: Record<string, Treatment>;
   unsure: boolean;
+  // The user's live answer to "Was this right?" is "No".
+  rejected: boolean;
 };
 
 // Null when there is nothing to show: unknown or removed plant, no scan, or an unreadable result.
@@ -83,11 +85,13 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     final_result: string;
     treatment: string | null;
     low_confidence: number;
+    verdict: string | null;
   }>(
     `SELECT p.name, s.photo_path, s.created_at, s.diagnoser_id, s.final_result, s.treatment,
-       s.low_confidence
+       s.low_confidence, f.verdict
      FROM plants p
      JOIN scans s ON s.id = (${LATEST_SCAN})
+     LEFT JOIN scan_feedback f ON f.scan_id = s.id AND f.deleted_at IS NULL
      WHERE p.id = ? AND p.deleted_at IS NULL`,
     [id],
   );
@@ -102,6 +106,7 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     treatment: treatmentFrom(parseJson(row.treatment)),
     // Anything but a clear "no" counts as unsure.
     unsure: row.low_confidence !== 0,
+    rejected: row.verdict === 'no',
   };
 }
 

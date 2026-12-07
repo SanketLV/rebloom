@@ -5,7 +5,7 @@ import { AccessibilityInfo, BackHandler } from 'react-native';
 
 import type { Diagnosis } from '@/diagnosis/types';
 import * as plantsRepo from '@/storage/plantsRepo';
-import { persistScan, type ScanInput } from '@/storage/scansRepo';
+import { persistScan, replaceFeedback, type ScanInput } from '@/storage/scansRepo';
 import { mockCamera, mockKvStore, mockSqlite } from '@/testing/nativeMocks';
 
 jest.mock('expo-font', () => ({
@@ -170,6 +170,42 @@ describe('from a scan result', () => {
     expect(screen.queryByText('Species not sure')).toBeNull();
   });
 
+  async function giveFeedback(verdict: 'Yes' | 'No') {
+    await fireEvent.press(screen.getByRole('button', { name: "Doesn't look right?" }));
+    await fireEvent.press(screen.getByRole('button', { name: verdict }));
+    if (verdict === 'No') {
+      await fireEvent.press(screen.getByRole('radio', { name: 'Something else' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Save my answer' }));
+    }
+    await fireEvent.press(await screen.findByRole('button', { name: 'Done' }));
+  }
+
+  test('after "No" the plan says so and hides chemical, until the answer changes', async () => {
+    const view = await reachResult();
+    await giveFeedback('No');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByText("You said this diagnosis wasn't right.")).toBeOnTheScreen();
+    expect(screen.queryByText('Chemical treatment')).toBeNull();
+
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+    await giveFeedback('Yes');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.queryByText("You said this diagnosis wasn't right.")).toBeNull();
+    expect(screen.getByText('Chemical treatment')).toBeOnTheScreen();
+  });
+
+  test('a double tap on Back stops at the result', async () => {
+    const view = await reachResult();
+    await openPlan(view, 'See treatment plan');
+    const button = screen.getByRole('button', { name: 'Back' });
+    await act(async () => {
+      fireEvent.press(button);
+      fireEvent.press(button);
+    });
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+  });
+
   test('a double tap opens one plan, and it can be opened again after Back', async () => {
     const view = await reachResult();
     const button = screen.getByRole('button', { name: 'See treatment plan' });
@@ -243,6 +279,20 @@ describe('from a saved plant', () => {
     await waitFor(() => expect(view).toHavePathname('/plants'));
   });
 
+  test('a saved scan the user rejected says so and hides chemical', async () => {
+    const view = await openMyPlants();
+    await savePlant('p1');
+    await replaceFeedback(
+      mockSqlite.db(),
+      { id: 'f1', scanId: 'scan-p1', verdict: 'no', userGuess: 'something_else' },
+      NOW,
+    );
+    await act(async () => router.push('/plant/p1'));
+    await screen.findByText("You said this diagnosis wasn't right.");
+    expect(view).toHavePathname('/plant/p1');
+    expect(screen.queryByText('Chemical treatment')).toBeNull();
+  });
+
   test('a scan the model was unsure of says so', async () => {
     await openSaved({ modelResult: [{ ...KINDWISE.candidates[1], confidence: 0.3 }] });
     expect(screen.getByText("We're not sure yet")).toBeOnTheScreen();
@@ -300,6 +350,7 @@ describe('from a saved plant', () => {
       candidate: KINDWISE.candidates[1],
       treatment: TREATMENT,
       unsure: false,
+      rejected: false,
     });
     const view = await renderRouter('./src/app', { initialUrl: '/plant/p1' });
     await screen.findByText(/From your scan on/);
