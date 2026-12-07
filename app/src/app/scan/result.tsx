@@ -8,7 +8,7 @@ import { BottomSheet, hiddenBehindSheet } from '@/components/BottomSheet';
 import { Button, TextButton } from '@/components/Button';
 import { BookmarkIcon, ChevronLeftIcon } from '@/components/icons';
 import { candidateName, candidateSeverity, candidateSubtitle } from '@/diagnosis/conditions';
-import { isDemoDiagnoser, isLowConfidence, isSpeciesUnsure } from '@/diagnosis/confidence';
+import { isDemoDiagnoser, isSpeciesUnsure, isUnsure } from '@/diagnosis/confidence';
 import { KINDWISE_ID } from '@/diagnosis/kindwiseMap';
 import { QUESTIONS } from '@/diagnosis/questions';
 import type { Answers, Candidate, Diagnosis, Severity } from '@/diagnosis/types';
@@ -104,8 +104,7 @@ export default function ResultScreen() {
   const speciesUnsure = isSpeciesUnsure(result);
   const topSeverity = candidateSeverity(top);
   const severity = topSeverity ? SEVERITY[topSeverity] : null;
-  // Answers re-weight the model's guesses but can't make an unsure photo sure.
-  const low = isLowConfidence(result) || (diagnosis !== null && isLowConfidence(diagnosis));
+  const low = isUnsure(result, diagnosis);
   const chips = answerChips(answers);
   const retake = () => router.dismissTo('/scan');
   const editAnswers = () => {

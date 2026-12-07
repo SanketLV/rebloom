@@ -109,7 +109,7 @@ export function parseCandidates(raw: string): Candidate[] {
   }
 }
 
-const parseJson = (raw: string | null): unknown => {
+export const parseJson = (raw: string | null): unknown => {
   if (!raw) return null;
   try {
     return JSON.parse(raw);
