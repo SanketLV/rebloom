@@ -1,7 +1,7 @@
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { isDemoDiagnoser } from '@/diagnosis/confidence';
@@ -11,6 +11,8 @@ import { TreatmentFrame, TreatmentPlan } from '@/plants/components/TreatmentPlan
 import { treatmentView } from '@/plants/treatmentView';
 import { getPlantPlan, type PlantPlan } from '@/storage/plantsRepo';
 import { colors, spacing, type } from '@/theme/tokens';
+
+const FAILED = "Couldn't open this plant";
 
 type Load =
   | { status: 'loading' }
@@ -37,6 +39,11 @@ export default function PlantPlanScreen() {
     };
   }, [db, id, attempt]);
 
+  // iOS has no live regions. Retry passes through 'loading', so a second failure is said again.
+  useEffect(() => {
+    if (load.status === 'failed') AccessibilityInfo.announceForAccessibility(FAILED);
+  }, [load.status]);
+
   if (load.status === 'missing') return <Redirect href="/plants" />;
 
   const retry = () => {
@@ -61,7 +68,7 @@ export default function PlantPlanScreen() {
           ) : (
             <>
               <Text accessibilityRole="alert" style={[type.title, styles.error]}>
-                {"Couldn't open this plant"}
+                {FAILED}
               </Text>
               <Button label="Try again" onPress={retry} />
             </>

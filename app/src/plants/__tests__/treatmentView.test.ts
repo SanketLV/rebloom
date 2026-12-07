@@ -1,6 +1,8 @@
 import * as fc from 'fast-check';
 
+import { treatmentFrom } from '@/diagnosis/kindwiseMap';
 import type { Candidate, Treatment } from '@/diagnosis/types';
+import { parseCandidates, parseJson } from '@/storage/scansRepo';
 
 import { treatmentView } from '../treatmentView';
 
@@ -88,5 +90,61 @@ test('property: never throws, never borrows another disease, never drops the uns
       expect(view.unsure).toBe(unsure);
     }),
     { numRuns: 500 },
+  );
+});
+
+test('property: any stored JSON gives a safe view or none', () => {
+  const id = fc.constantFrom('d1', 'd2', '__proto__', 'constructor');
+  const value = fc.anything({ maxDepth: 2 });
+  const near = (record: fc.Arbitrary<unknown>) =>
+    fc.oneof(fc.string(), fc.json(), record.map((v) => JSON.stringify(v) ?? ''));
+  const storedResult = near(
+    fc.array(
+      fc.record(
+        {
+          condition_id: fc.constantFrom('overwatering', 'healthy', null, 'nonsense'),
+          confidence: fc.oneof(fc.double(), value),
+          disease: fc.oneof(
+            fc.record({ id, name: fc.string(), description: fc.oneof(fc.string(), value) }),
+            value,
+          ),
+        },
+        { requiredKeys: ['condition_id', 'confidence'] },
+      ),
+      { maxLength: 3 },
+    ),
+  );
+  const list = fc.oneof(fc.array(fc.oneof(fc.string(), value), { maxLength: 3 }), value);
+  const storedNotes = near(
+    fc.dictionary(
+      id,
+      fc.oneof(fc.record({ biological: list, prevention: list, chemical: list }), value),
+    ),
+  );
+
+  fc.assert(
+    fc.property(storedResult, storedNotes, fc.boolean(), (result, raw, unsure) => {
+      const [top] = parseCandidates(result);
+      if (!top) return;
+      const map = treatmentFrom(parseJson(raw));
+      const view = treatmentView(top, map, unsure);
+      const key = top.disease?.id;
+      const own =
+        top.conditionId !== 'healthy' &&
+        key !== undefined &&
+        Object.prototype.hasOwnProperty.call(map, key)
+          ? map[key]
+          : notes();
+      expect([view.natural, view.prevention, view.chemical]).toEqual([
+        own.biological,
+        own.prevention,
+        own.chemical,
+      ]);
+      expect(view.unsure).toBe(unsure);
+      expect(typeof view.title).toBe('string');
+      for (const line of [...view.natural, ...view.prevention, ...view.chemical])
+        expect(typeof line).toBe('string');
+    }),
+    { numRuns: 1000 },
   );
 });

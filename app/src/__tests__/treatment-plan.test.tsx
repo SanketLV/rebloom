@@ -1,10 +1,10 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
-import { BackHandler } from 'react-native';
+import { AccessibilityInfo, BackHandler } from 'react-native';
 
 import type { Diagnosis } from '@/diagnosis/types';
-import { insertPlant } from '@/storage/plantsRepo';
+import * as plantsRepo from '@/storage/plantsRepo';
 import { persistScan, type ScanInput } from '@/storage/scansRepo';
 import { mockCamera, mockKvStore, mockSqlite } from '@/testing/nativeMocks';
 
@@ -140,6 +140,10 @@ describe('from a scan result', () => {
 
     await back();
     await waitFor(() => expect(view).toHavePathname('/scan/result'));
+
+    await openPlan(view, 'See treatment plan');
+    await androidBack.press();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
   });
 
   test('an unsure result stays unsure on the plan', async () => {
@@ -185,7 +189,7 @@ const NOW = '2026-12-07T09:00:00.000Z';
 
 async function savePlant(id: string, scan: Partial<ScanInput> = {}) {
   const db = mockSqlite.db();
-  await insertPlant(db, { id, name: 'Turiya', room: 'Hall' }, NOW);
+  await plantsRepo.insertPlant(db, { id, name: 'Turiya', room: 'Hall' }, NOW);
   await persistScan(
     db,
     {
@@ -232,6 +236,11 @@ describe('from a saved plant', () => {
 
     await back();
     await waitFor(() => expect(view).toHavePathname('/plants'));
+
+    await act(async () => router.push('/plant/p1'));
+    await screen.findByText(/From your scan on/);
+    await androidBack.press();
+    await waitFor(() => expect(view).toHavePathname('/plants'));
   });
 
   test('a scan the model was unsure of says so', async () => {
@@ -250,10 +259,20 @@ describe('from a saved plant', () => {
     const view = await openMyPlants();
     await savePlant('p1');
     const db = mockSqlite.db();
-    jest.spyOn(db, 'getFirstAsync').mockRejectedValueOnce(new Error('disk'));
+    jest
+      .spyOn(db, 'getFirstAsync')
+      .mockRejectedValueOnce(new Error('disk'))
+      .mockRejectedValueOnce(new Error('disk'));
+    // iOS has no live regions, so each failure has to be announced.
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    announce.mockClear();
     await act(async () => router.push('/plant/p1'));
 
     expect(await screen.findByText("Couldn't open this plant")).toBeOnTheScreen();
+    await waitFor(() => expect(announce).toHaveBeenCalledTimes(1));
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(announce).toHaveBeenCalledTimes(2));
+    expect(announce).toHaveBeenLastCalledWith("Couldn't open this plant");
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Repot in fresh mix.')).toBeOnTheScreen();
     await back();
@@ -272,7 +291,21 @@ describe('from a saved plant', () => {
   });
 
   test('Android Back on a cold link goes to My Plants, not out of the app', async () => {
-    const view = await renderRouter('./src/app', { initialUrl: '/plant/nope' });
+    // Nothing can be saved before the app opens, so the read is answered directly.
+    jest.spyOn(plantsRepo, 'getPlantPlan').mockResolvedValue({
+      name: 'Turiya',
+      photoPath: 'photos/a.jpg',
+      scannedAt: NOW,
+      diagnoserId: 'kindwise-v1',
+      candidate: KINDWISE.candidates[1],
+      treatment: TREATMENT,
+      unsure: false,
+    });
+    const view = await renderRouter('./src/app', { initialUrl: '/plant/p1' });
+    await screen.findByText(/From your scan on/);
+    expect(view).toHavePathname('/plant/p1');
+
+    await androidBack.press();
     await waitFor(() => expect(view).toHavePathname('/plants'));
   });
 
