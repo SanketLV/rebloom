@@ -63,7 +63,7 @@ export default function ResultScreen() {
   // A fresh feedback sheet each time it opens.
   const [feedbackKey, setFeedbackKey] = useState(0);
   const [rooms, setRooms] = useState<string[]>([]);
-  const { diagnosis, result, photo, answers, stage, resumed } = session.state;
+  const { diagnosis, result, photo, answers, stage } = session.state;
 
   // One question screen per tap, even a double one. Cleared when Result is shown again.
   const editing = useRef(false);
@@ -74,9 +74,9 @@ export default function ResultScreen() {
   );
 
   // Back closes the scan; answers change only through "Edit answers" (device report, 2026-12-05).
-  // Closing deletes
-  // a result that wasn't saved and had no feedback (a resumed one stays in My Plants), so ask first.
-  const unsaved = stage !== 'done' && !resumed;
+  // A Kindwise scan already has its row, so My Plants keeps it. A demo result has none and would
+  // be lost, so ask first.
+  const unsaved = stage === 'none';
   const leave = useCallback(() => router.dismissTo('/plants'), [router]);
   const back = useCallback(() => (unsaved ? setSheet('leave') : leave()), [unsaved, leave]);
 
@@ -292,10 +292,12 @@ export default function ResultScreen() {
                 label="See treatment plan anyway"
                 onPress={() => router.push('/scan/treatment')}
               />
+              <TextButton label="Save to My Plants" onPress={openSave} />
             </>
           ) : (
             <>
               <Button label="See treatment plan" onPress={() => router.push('/scan/treatment')} />
+              <TextButton label="Save to My Plants" onPress={openSave} />
               <TextButton label="Retake photo" onPress={retake} />
             </>
           )}
@@ -322,13 +324,9 @@ export default function ResultScreen() {
           <Text accessibilityRole="header" style={[type.sheetTitle, styles.sheetTitle]}>
             Leave without saving?
           </Text>
-          <Text style={[type.caption, styles.subtitle]}>
-            {kindwise
-              ? 'This result will be deleted. It still counts as one of your free scans.'
-              : 'This result will be deleted.'}
-          </Text>
+          <Text style={[type.caption, styles.subtitle]}>This result will be deleted.</Text>
         </View>
-        <Button label="Keep it" onPress={() => setSheet(null)} />
+        <Button label="Save plant" onPress={openSave} />
         <TextButton label="Leave without saving" onPress={leave} />
       </BottomSheet>
     </View>

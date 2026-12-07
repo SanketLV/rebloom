@@ -405,15 +405,55 @@ describe('Result', () => {
     expect(scanStack(view)).toEqual(['index', 'result']);
   });
 
-  test('Back on an unsaved result asks first; "Keep it" stays on the result', async () => {
+  test('Back on an unsaved result asks first; closing the sheet stays on the result', async () => {
     const view = await reachResult();
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('header', { name: 'Leave without saving?' })).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole('button', { name: 'Keep it' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() =>
       expect(screen.queryByRole('header', { name: 'Leave without saving?' })).toBeNull(),
     );
     expect(view).toHavePathname('/scan/result');
+  });
+
+  test('"Save plant" on the leave sheet saves the plant instead of only closing', async () => {
+    const view = await reachResult();
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Save plant' }));
+    await fireEvent.changeText(await screen.findByLabelText('Name'), 'Fern');
+    expect(screen.queryByRole('header', { name: 'Leave without saving?' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    expect(await rows('plants')).toHaveLength(1);
+  });
+
+  test('"Not now" after choosing to save stays on the result, and Back asks again', async () => {
+    const view = await reachResult();
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Save plant' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Not now' }));
+    expect(view).toHavePathname('/scan/result');
+    expect(await rows('plants')).toEqual([]);
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('header', { name: 'Leave without saving?' })).toBeOnTheScreen();
+  });
+
+  test('a sick result has a visible Save button, not only the bookmark icon', async () => {
+    await reachResult();
+    await fireEvent.press(screen.getByText('Save to My Plants'));
+    expect(await screen.findByLabelText('Name')).toBeOnTheScreen();
+  });
+
+  test('an unsure result has a visible Save button too', async () => {
+    mockDiagnose.mockResolvedValue(UNSURE);
+    const view = await shoot();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Use it anyway' }));
+    await screen.findByText('How often do you water it?');
+    for (let i = 0; i < 3; i++)
+      await fireEvent.press(screen.getByRole('button', { name: "I'm not sure" }));
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+    await fireEvent.press(await screen.findByText('Save to My Plants'));
+    expect(await screen.findByLabelText('Name')).toBeOnTheScreen();
   });
 
   test('"Leave without saving" closes the scan to My Plants and drops the photo', async () => {
@@ -464,7 +504,7 @@ const rows = (table: string) =>
   mockSqlite.db().getAllAsync<Record<string, unknown>>(`SELECT * FROM ${table}`, []);
 
 async function saveFromResult(name = 'Fern') {
-  await fireEvent.press(screen.getByRole('button', { name: 'Save to My Plants' }));
+  await fireEvent.press(screen.getByText('Save to My Plants'));
   await fireEvent.changeText(await screen.findByLabelText('Name'), name);
   await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
 }
@@ -572,7 +612,7 @@ describe('end to end', () => {
 
   test('a double tap on Save plant saves one plant', async () => {
     const view = await reachResult();
-    await fireEvent.press(screen.getByRole('button', { name: 'Save to My Plants' }));
+    await fireEvent.press(screen.getByText('Save to My Plants'));
     await act(async () => {
       fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
       fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));

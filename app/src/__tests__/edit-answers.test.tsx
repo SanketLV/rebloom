@@ -6,6 +6,7 @@ import { AppState } from 'react-native';
 
 import { resetAccountForTests } from '@/account/store';
 import { resetSessionForTests } from '@/backend/session';
+import * as scansRepo from '@/storage/scansRepo';
 import { FakeDiagnoseServer, SICK_BODY } from '@/testing/fakeDiagnoseServer';
 import { DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { mockCamera, mockSqlite } from '@/testing/nativeMocks';
@@ -90,6 +91,21 @@ test('a reopened scan goes straight to the result with the answers given before'
   expect(screen.getByText('Watered weekly')).toBeOnTheScreen();
 });
 
+test('the result could not be stored: the answers are, and show once it is fetched again', async () => {
+  jest.spyOn(scansRepo, 'markReady').mockRejectedValueOnce(new Error('disk'));
+  server.answers = [{ status: 200, body: SICK_BODY }, { status: 200, body: SICK_BODY }];
+  const view = await shoot();
+  await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+  await answerAll(view);
+  expect((await scans())[0]).toMatchObject({ status: 'pending', question_answer: 'yes' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+  await waitFor(() => expect(view).toHavePathname('/plants'));
+
+  await fireEvent.press(await screen.findByRole('button', { name: /Diagnosis ready · See result/ }));
+  await waitFor(() => expect(view).toHavePathname('/scan/result'));
+  expect(screen.getByText('Watered weekly')).toBeOnTheScreen();
+});
+
 test('Edit answers: choices preselected, the new answer shows and is stored', async () => {
   const view = await openReadyScan();
   await answerAll(view);
@@ -154,18 +170,35 @@ test('editing shows which questions were answered as not sure', async () => {
   expect(notSure()).not.toBeSelected();
 });
 
-// A real (Kindwise) scan has a row and a stored photo to drop; the demo diagnoser has neither.
-test('Leave without saving drops the scan row and its stored photo', async () => {
+// A Kindwise scan used one of the month's free scans, so leaving its result must not lose it.
+test('Back on an unsaved Kindwise result leaves without asking, and My Plants keeps it', async () => {
   const view = await shoot();
   await waitFor(() => expect(view).toHavePathname('/scan/questions'));
   await answerAll(view);
+  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.queryByRole('header', { name: 'Leave without saving?' })).toBeNull();
+  await waitFor(() => expect(view).toHavePathname('/plants'));
+
+  await fireEvent.press(await screen.findByRole('button', { name: /Diagnosis ready · See result/ }));
+  await waitFor(() => expect(view).toHavePathname('/scan/result'));
+  expect(screen.getByText('Watered weekly')).toBeOnTheScreen();
   const [row] = await scans();
   expect(row).toMatchObject({ status: 'ready', deleted_at: null });
   expect(fakeFs.has(`${DOCUMENT}/${row.photo_path}`)).toBe(true);
-  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
-  expect(screen.getByText(/still counts as one of your free scans/)).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole('button', { name: 'Leave without saving' }));
-  await waitFor(() => expect(view).toHavePathname('/plants'));
-  await waitFor(() => expect(fakeFs.under(`${DOCUMENT}/photos`)).toEqual([]));
-  expect((await scans())[0].deleted_at).not.toBeNull();
+});
+
+test('Retake and a new photo: the earlier result and its photo stay', async () => {
+  const view = await shoot();
+  await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+  await answerAll(view);
+  const [first] = await scans();
+  await fireEvent.press(screen.getByRole('button', { name: 'Retake photo' }));
+  await waitFor(() => expect(view).toHavePathname('/scan'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Take photo' }));
+  await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+
+  const rows = await scans();
+  expect(rows).toHaveLength(2);
+  expect(rows.find((row) => row.id === first.id)).toMatchObject({ status: 'ready', deleted_at: null });
+  expect(fakeFs.has(`${DOCUMENT}/${first.photo_path}`)).toBe(true);
 });
