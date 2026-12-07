@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 
 import { confirmDiagnose } from '@/backend/diagnose';
 import { ensureScanSession } from '@/backend/session';
+import { markVerdict } from '@/diagnosis/rejection';
 import type { Diagnosis, PreparedPhoto } from '@/diagnosis/types';
 import { deleteStoredPhoto, persistPhoto } from '@/photos/photos';
 import { validateName, validateRoom } from '@/plants/validation';
@@ -127,7 +128,13 @@ export async function saveFeedback(
   return serializeSave(async () => {
     const at = now();
     await withStoredPhoto(db, state, async (photoPath) => {
-      await persistScan(db, scanInput(state, photoPath, null), at);
+      const no = feedback.verdict === 'no';
+      const marked = {
+        ...state,
+        diagnosis: markVerdict(state.diagnosis, state.result, no),
+        result: markVerdict(state.result, state.result, no),
+      };
+      await persistScan(db, scanInput(marked, photoPath, null), at);
       await replaceFeedback(
         db,
         {

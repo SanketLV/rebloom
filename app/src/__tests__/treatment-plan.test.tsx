@@ -195,6 +195,51 @@ describe('from a scan result', () => {
     expect(screen.getByText('Chemical treatment')).toBeOnTheScreen();
   });
 
+  async function editWatering(answer: string) {
+    await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
+    await fireEvent.press(await screen.findByRole('radio', { name: answer }));
+    for (const name of ['Continue', 'Continue', 'See my diagnosis']) {
+      await fireEvent.press(screen.getByRole('button', { name }));
+    }
+    await screen.findByText('Most likely');
+  }
+
+  const REJECTED = "You said this diagnosis wasn't right.";
+
+  // PR #48 review: "No" was said about one problem, not about whatever tops the ranking later.
+  test('"No" stays with its problem when edited answers move another one to the top', async () => {
+    const view = await reachResult();
+    await giveFeedback('No');
+    await editWatering('Every 2 weeks or less');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByRole('header', { name: 'Underwatering' })).toBeOnTheScreen();
+    expect(screen.queryByText(REJECTED)).toBeNull();
+
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+    await editWatering('Every 2–3 days');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
+    expect(screen.getByText(REJECTED)).toBeOnTheScreen();
+  });
+
+  test('a plant saved after the answers moved on does not claim its problem was rejected', async () => {
+    const view = await reachResult();
+    await giveFeedback('No');
+    await editWatering('Every 2 weeks or less');
+    await fireEvent.press(screen.getByText('Save to My Plants'));
+    await fireEvent.changeText(await screen.findByLabelText('Name'), 'Fern');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
+
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    const db = mockSqlite.db();
+    const [{ id }] = await db.getAllAsync<{ id: string }>('SELECT id FROM plants', []);
+    expect(await plantsRepo.getPlantPlan(db, id)).toMatchObject({
+      candidate: { conditionId: 'underwatering' },
+      rejected: false,
+    });
+  });
+
   test('a double tap on Back stops at the result', async () => {
     const view = await reachResult();
     await openPlan(view, 'See treatment plan');
