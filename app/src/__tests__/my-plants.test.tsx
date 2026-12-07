@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { renderRouter } from 'expo-router/testing-library';
 
 import { insertPlant } from '@/storage/plantsRepo';
@@ -91,4 +91,59 @@ test('a list that fails to load shows a message, not a crash', async () => {
   await mockSqlite.db().execAsync('DROP TABLE plants');
   await revisit();
   await waitFor(() => expect(screen.getByText("Couldn't load your plants.")).toBeOnTheScreen());
+});
+
+async function showSaved(...plants: Parameters<typeof savePlant>[]) {
+  const view = await openMyPlants();
+  await screen.findByRole('header', { name: 'No plants yet' });
+  for (const plant of plants) await savePlant(...plant);
+  await revisit();
+  await screen.findAllByTestId('plant-row');
+  return view;
+}
+
+test('a plant row is one button that names the plant and says it opens the plan', async () => {
+  await showSaved(
+    ['a', 'Old fern', 'Kitchen', '2026-10-20T09:00:00.000Z', 'tflite-v1'],
+    ['b', 'New pothos', null, '2026-10-24T09:00:00.000Z'],
+  );
+  expect(
+    screen.getByRole('button', {
+      name: /^Old fern, Kitchen, saved .+2026.*, Sunburn\. Opens treatment plan$/,
+    }),
+  ).toBeOnTheScreen();
+  expect(
+    screen.getByRole('button', {
+      name: /^New pothos, saved .+, Sunburn, demo diagnosis\. Opens treatment plan$/,
+    }),
+  ).toBeOnTheScreen();
+});
+
+test('tapping a plant opens its plan once, and Back returns to My Plants', async () => {
+  const view = await showSaved(['a', 'Old fern', null, '2026-10-20T09:00:00.000Z']);
+  const row = screen.getByRole('button', { name: /^Old fern/ });
+  await act(async () => {
+    fireEvent.press(row);
+    fireEvent.press(row);
+  });
+  await waitFor(() => expect(view).toHavePathname('/plant/a'));
+  expect(await screen.findByRole('header', { name: 'Sunburn' })).toBeOnTheScreen();
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+  await waitFor(() => expect(view).toHavePathname('/plants'));
+
+  // The guard is released, so it opens again.
+  await fireEvent.press(screen.getByRole('button', { name: /^Old fern/ }));
+  await waitFor(() => expect(view).toHavePathname('/plant/a'));
+});
+
+test('a plant with no readable diagnosis is not a button', async () => {
+  await openMyPlants();
+  await screen.findByRole('header', { name: 'No plants yet' });
+  await savePlant('a', 'Broken one', null, '2026-10-20T09:00:00.000Z');
+  await mockSqlite.db().runAsync("UPDATE scans SET final_result = 'broken'", []);
+  await revisit();
+
+  expect(await screen.findByText('Broken one')).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: /Broken one/ })).toBeNull();
 });
