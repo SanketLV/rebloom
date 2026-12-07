@@ -233,7 +233,8 @@ export function onSessionChange(listener: SessionListener): () => void {
 
 /**
  * The one place every sign-in method's result goes, so all of them behave the same. Pass the call
- * itself (`setSessionFromAuth(supabase.auth.verifyOtp(...))`) or its awaited result. Storing the
+ * itself (`setSessionFromAuth(supabase.auth.verifyOtp(...))`), never its awaited result: what is
+ * newer than what is decided by when this is called. Storing the
  * winner can fail (storage full); that becomes `unknown` here and nothing is announced.
  *
  * A sign-in that answers late only lands if no newer sign-in and no sign-out came in between
@@ -242,7 +243,7 @@ export function onSessionChange(listener: SessionListener): () => void {
  * storage, and nothing is announced that isn't stored.
  */
 export function setSessionFromAuth(
-  pending: AuthResult | Promise<AuthResult>,
+  pending: Promise<AuthResult>,
 ): Promise<Result<SessionUser>> {
   const run = commitSignIn(pending);
   holdScans(run);
@@ -296,10 +297,10 @@ export function holdScans(run: Promise<Result<SessionUser>>): void {
 }
 
 async function commitSignIn(
-  pending: AuthResult | Promise<AuthResult>,
+  pending: Promise<AuthResult>,
 ): Promise<Result<SessionUser>> {
   if (!client()) {
-    Promise.resolve(pending).catch(() => {});
+    pending.catch(() => {});
     return { ok: false, error: 'not_configured' };
   }
   const generation = ++signInSequence;
@@ -576,11 +577,18 @@ async function timed(pending: Promise<Result<SessionUser>>): Promise<Result<Sess
 }
 
 let ensuring: Promise<Result<SessionUser>> | null = null;
+// signInSequence as of the shared attempt's latest sign-in. Once anything newer starts (the user's
+// sign-in, a sign-out), that attempt is overtaken and a new scan doesn't wait on it.
+let ensuringAt = 0;
 
 // A scan's own sign-in (restore or anonymous sign-up). A retry waits for the one in flight: on a
-// network slower than the limit, a new one each time would mean none ever lands.
-const scanSignIn = (start: () => Promise<AuthResult>) =>
-  timed(joinSignIn('scan', () => commitSignIn(start())));
+// network slower than the limit, a new one each time would mean none ever lands. Each kind has its
+// own key: an attempt that wants a sign-up must not be handed another attempt's restore.
+function scanSignIn(kind: 'restore' | 'sign-up', start: () => Promise<AuthResult>) {
+  const run = joinSignIn(`scan ${kind}`, () => commitSignIn(start()));
+  ensuringAt = signInSequence;
+  return timed(run);
+}
 
 /**
  * The account to scan with, or null when a scan may start its own sign-in now. If the user's own
@@ -603,11 +611,15 @@ async function accountForScan(): Promise<Result<SessionUser | null>> {
 /**
  * A session to send a scan with: the current one; else the anonymous one kept aside at an email
  * sign-in; else a new anonymous account. Only called when a scan is sent (or My Plants finishes
- * pending scans), never at app start. Calls at the same time share one attempt, so two scans never
- * make two accounts, and a scan never overtakes a sign-in the user started.
+ * pending scans), never at app start. Calls at the same time share one attempt, so two scans don't
+ * make two accounts, and a scan never overtakes a sign-in the user started. A newer sign-in (even a
+ * wrong code) or a sign-out ends the sharing: the overtaken attempt can't store its session, so the
+ * next scan starts its own, which can leave an unused anonymous account on the server.
  */
 export function ensureScanSession(): Promise<Result<SessionUser>> {
-  ensuring ??= (async () => {
+  if (ensuring && ensuringAt === signInSequence) return ensuring;
+  ensuringAt = signInSequence;
+  const attempt: Promise<Result<SessionUser>> = (async () => {
     const supabase = client();
     if (!supabase) return { ok: false, error: 'not_configured' } as const;
     const current = await accountForScan();
@@ -615,7 +627,7 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
 
     const stash = readStash();
     if (stash) {
-      const restored = await scanSignIn(() => supabase.auth.setSession(stash));
+      const restored = await scanSignIn('restore', () => supabase.auth.setSession(stash));
       if (restored.ok) {
         dropStash();
         return restored;
@@ -626,11 +638,12 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
       const now = await accountForScan();
       if (!now.ok || now.value) return now as Result<SessionUser>;
     }
-    return scanSignIn(() => supabase.auth.signInAnonymously());
+    return scanSignIn('sign-up', () => supabase.auth.signInAnonymously());
   })().finally(() => {
-    ensuring = null;
+    if (ensuring === attempt) ensuring = null;
   });
-  return ensuring;
+  ensuring = attempt;
+  return attempt;
 }
 
 /** Tests only. */
