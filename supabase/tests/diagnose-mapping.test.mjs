@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import {
   createBody,
   identificationUrl,
+  resultUrl,
   kindwiseStatus,
   logSafe,
   mapResult,
@@ -91,6 +92,17 @@ test('the identification URL asks for the details the app shows, in English, asy
   assert.equal(url.searchParams.get('language'), 'en');
   assert.equal(url.searchParams.get('async'), 'true');
   assert.equal(new URL(identificationUrl('https://plant.id/', 'tok/../x')).pathname, '/api/v3/identification/tok%2F..%2Fx');
+});
+
+// The create call returns only a token. The result is a later GET, and it must ask again, or every
+// disease arrives with no description or care steps (seen on a phone, 2026-12-07).
+test('the result URL asks for the same details, without async; the delete URL asks for nothing', () => {
+  const url = new URL(resultUrl('https://plant.id', 'tok/../x'));
+  assert.equal(url.pathname, '/api/v3/identification/tok%2F..%2Fx');
+  assert.equal(url.searchParams.get('details'), 'common_names,description,treatment,url,is_harmful');
+  assert.equal(url.searchParams.get('language'), 'en');
+  assert.equal(url.searchParams.get('async'), null);
+  assert.equal(new URL(identificationUrl('https://plant.id', 'tok')).search, '');
 });
 
 test('kindwiseStatus: done, running, failed', () => {

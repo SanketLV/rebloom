@@ -72,16 +72,20 @@ export function logSafe(text: string): string {
     .slice(0, 200);
 }
 
-/** The create URL, or one identification's URL when `token` is given (escaped: it came from Kindwise). */
+// What the app shows about each suggestion, in English.
+const DETAILS = { details: 'common_names,description,treatment,url,is_harmful', language: 'en' };
+const search = (query: Record<string, string>) => `?${new URLSearchParams(query).toString().replace(/%2C/g, ',')}`;
+
+/** The create URL, or one identification's bare URL (for DELETE) when `token` is given (escaped: it came from Kindwise). */
 export function identificationUrl(base: string, token?: string): string {
   const root = `${base.replace(/\/+$/, '')}/api/v3/identification`;
   if (token !== undefined) return `${root}/${encodeURIComponent(token)}`;
-  const query = new URLSearchParams({
-    details: 'common_names,description,treatment,url,is_harmful',
-    language: 'en',
-    async: 'true',
-  });
-  return `${root}?${query.toString().replace(/%2C/g, ',')}`;
+  return `${root}${search({ ...DETAILS, async: 'true' })}`;
+}
+
+/** Where the finished result is read. It must ask for the details again: the create's are not remembered. */
+export function resultUrl(base: string, token: string): string {
+  return `${identificationUrl(base, token)}${search(DETAILS)}`;
 }
 
 // Only an explicit FAILED ends a scan: one unreadable answer is treated as still running.
