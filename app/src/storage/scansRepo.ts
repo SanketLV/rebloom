@@ -229,22 +229,26 @@ function answersFrom(raw: unknown): Answers {
 
 // Soft-deletes a scan that was never saved (pending or ready). Returns its photo path so the caller
 // deletes the file, or null when there was nothing to discard (a saved scan is never touched).
-// Its feedback goes with it.
+// Its feedback goes with it, in one transaction.
 export async function discardScan(db: Db, id: string, now: string): Promise<string | null> {
-  const row = await db.getFirstAsync<{ photo_path: string }>(
-    "SELECT photo_path FROM scans WHERE id = ? AND status != 'done' AND deleted_at IS NULL",
-    [id],
-  );
-  if (!row) return null;
-  await db.runAsync(
-    "UPDATE scans SET deleted_at = ?, updated_at = ? WHERE id = ? AND status != 'done' AND deleted_at IS NULL",
-    [now, now, id],
-  );
-  await db.runAsync(
-    'UPDATE scan_feedback SET deleted_at = ?, updated_at = ? WHERE scan_id = ? AND deleted_at IS NULL',
-    [now, now, id],
-  );
-  return row.photo_path;
+  let photoPath: string | null = null;
+  await db.withTransactionAsync(async () => {
+    const row = await db.getFirstAsync<{ photo_path: string }>(
+      "SELECT photo_path FROM scans WHERE id = ? AND status != 'done' AND deleted_at IS NULL",
+      [id],
+    );
+    if (!row) return;
+    await db.runAsync(
+      "UPDATE scans SET deleted_at = ?, updated_at = ? WHERE id = ? AND status != 'done' AND deleted_at IS NULL",
+      [now, now, id],
+    );
+    await db.runAsync(
+      'UPDATE scan_feedback SET deleted_at = ?, updated_at = ? WHERE scan_id = ? AND deleted_at IS NULL',
+      [now, now, id],
+    );
+    photoPath = row.photo_path;
+  });
+  return photoPath;
 }
 
 export type StoredScan = {

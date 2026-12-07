@@ -305,6 +305,19 @@ describe('from a saved plant', () => {
     expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
   });
 
+  test('a slow read is announced, a quick one is not', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    await openSaved();
+    expect(announce).not.toHaveBeenCalledWith('Opening your plant');
+
+    await back();
+    jest.spyOn(plantsRepo, 'getPlantPlan').mockReturnValue(new Promise(() => {}));
+    await act(async () => router.push('/plant/p1'));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Opening your plant'), {
+      timeout: 3000,
+    });
+  });
+
   test('a read that fails offers Try again, which works', async () => {
     const view = await openMyPlants();
     await savePlant('p1');

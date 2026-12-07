@@ -1,3 +1,5 @@
+import * as fc from 'fast-check';
+
 import { createTestDb, type TestDb } from '@/testing/sqljs';
 
 import { migrate } from '../migrations';
@@ -296,6 +298,38 @@ describe('pending and ready scans', () => {
     await discardScan(db, 'kept', T2);
     const live = await db.getAllAsync('SELECT id FROM scan_feedback WHERE deleted_at IS NULL', []);
     expect(live).toEqual([{ id: 'f2' }]);
+  });
+
+  test('a discard that cannot remove the feedback removes nothing', async () => {
+    await persistScan(db, scan(), T1);
+    await replaceFeedback(db, { id: 'f1', scanId: 'scan-1', verdict: 'no', userGuess: null }, T1);
+    await db.execAsync(
+      `CREATE TEMP TRIGGER fail BEFORE UPDATE ON scan_feedback BEGIN SELECT RAISE(ABORT, 'disk full'); END;`,
+    );
+    await expect(discardScan(db, 'scan-1', T2)).rejects.toThrow('disk full');
+    expect((await rows(db, 'scans'))[0].deleted_at).toBeNull();
+  });
+
+  test('property: a discard removes the scan and its feedback together, or neither', async () => {
+    let n = 0;
+    await fc.assert(
+      fc.asyncProperty(fc.boolean(), fc.boolean(), async (saved, answered) => {
+        const id = `p${(n += 1)}`;
+        await persistScan(db, scan({ id, plantId: saved ? 'p1' : null }), T1);
+        if (answered) {
+          await replaceFeedback(db, { id: `f-${id}`, scanId: id, verdict: 'no', userGuess: null }, T1);
+        }
+        await discardScan(db, id, T2);
+        const [row] = await db.getAllAsync<Row>('SELECT deleted_at FROM scans WHERE id = ?', [id]);
+        const feedback = await db.getAllAsync<Row>(
+          'SELECT deleted_at FROM scan_feedback WHERE scan_id = ?',
+          [id],
+        );
+        expect(row.deleted_at).toBe(saved ? null : T2);
+        expect(feedback.map((f) => f.deleted_at)).toEqual(answered ? [row.deleted_at] : []);
+      }),
+      { numRuns: 100 },
+    );
   });
 
   test('discard soft-deletes an unsaved scan and returns its photo; never a saved one', async () => {

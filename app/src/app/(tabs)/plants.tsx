@@ -35,7 +35,7 @@ export default function MyPlantsScreen() {
   // The scan whose Remove was tapped, until the user confirms or cancels.
   const [removing, setRemoving] = useState<UnfinishedScan | null>(null);
 
-  // One plan per tap, even a double one. Cleared when the list is shown again.
+  // One screen per tap, even a double one. Cleared when the list is shown again.
   const opening = useRef(false);
 
   // Reload whenever the tab comes into view, e.g. right after a save. Then finish scans whose call
@@ -67,8 +67,11 @@ export default function MyPlantsScreen() {
     if (scan.status === 'ready') return 'ready';
     return known && known !== 'removed' ? known : 'finishing';
   };
-  const open = (scan: UnfinishedScan) =>
+  const open = (scan: UnfinishedScan) => {
+    if (opening.current) return;
+    opening.current = true;
     router.push({ pathname: '/scan/resume', params: { id: scan.id } });
+  };
   const openPlan = (plant: PlantSummary) => {
     if (opening.current) return;
     opening.current = true;
