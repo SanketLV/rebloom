@@ -152,7 +152,8 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     finish() {
       update((current) => {
         if (!current.diagnosis) return current;
-        if (current.stage === 'ready') {
+        // Pending too: the result is here but storing it failed, and the row is kept.
+        if (current.stage === 'ready' || current.stage === 'pending') {
           onAnswered?.(current.scanId, current.answers, current.questionAnswer ?? null);
         }
         return {

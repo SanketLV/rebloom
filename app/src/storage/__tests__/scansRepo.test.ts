@@ -306,6 +306,17 @@ describe('answers on a ready scan', () => {
     });
   });
 
+  test('are stored on a scan whose result is not stored yet', async () => {
+    await insertPendingScan(db, { id: 'scan-1', photoPath: 'photos/scan-1.jpg', diagnoserId: 'kindwise-v1' }, T1);
+    await saveAnswers(db, 'scan-1', { light: 'light_low' }, 'no', T2);
+    await markReady(db, 'scan-1', KW, T3);
+    expect(await getScan(db, 'scan-1')).toMatchObject({
+      status: 'ready',
+      answers: { light: 'light_low' },
+      questionAnswer: 'no',
+    });
+  });
+
   test('never change a saved scan', async () => {
     await ready();
     await persistScan(db, { ...scan({ diagnoserId: 'kindwise-v1' }), answers: { light: 'light_low' } }, T2);

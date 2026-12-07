@@ -6,6 +6,7 @@ import { AppState } from 'react-native';
 
 import { resetAccountForTests } from '@/account/store';
 import { resetSessionForTests } from '@/backend/session';
+import * as scansRepo from '@/storage/scansRepo';
 import { FakeDiagnoseServer, SICK_BODY } from '@/testing/fakeDiagnoseServer';
 import { DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { mockCamera, mockSqlite } from '@/testing/nativeMocks';
@@ -82,6 +83,21 @@ test('a reopened scan goes straight to the result with the answers given before'
   const view = await openReadyScan();
   await answerAll(view);
   expect((await scans())[0]).toMatchObject({ status: 'ready', question_answer: 'yes' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+  await waitFor(() => expect(view).toHavePathname('/plants'));
+
+  await fireEvent.press(await screen.findByRole('button', { name: /Diagnosis ready · See result/ }));
+  await waitFor(() => expect(view).toHavePathname('/scan/result'));
+  expect(screen.getByText('Watered weekly')).toBeOnTheScreen();
+});
+
+test('the result could not be stored: the answers are, and show once it is fetched again', async () => {
+  jest.spyOn(scansRepo, 'markReady').mockRejectedValueOnce(new Error('disk'));
+  server.answers = [{ status: 200, body: SICK_BODY }, { status: 200, body: SICK_BODY }];
+  const view = await shoot();
+  await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+  await answerAll(view);
+  expect((await scans())[0]).toMatchObject({ status: 'pending', question_answer: 'yes' });
   await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
   await waitFor(() => expect(view).toHavePathname('/plants'));
 

@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react-native';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import type { ReactNode } from 'react';
 
 import type { Diagnosis, PreparedPhoto } from '@/diagnosis/types';

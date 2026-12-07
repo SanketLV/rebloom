@@ -70,7 +70,7 @@ From the Scan button, a user can take or pick a photo, answer 3 follow-up questi
 - No plant detail, editing, deleting or status badges (they belong to the My Plants spec).
 
 **Local storage** (`expo-sqlite`, see Data Model)
-- A scan is only written to the database when the user saves the plant or sends feedback. If they leave without doing either, nothing is stored and the resized photo file is deleted. (Changed 2026-12-07: this holds only for the demo diagnoser. A Kindwise scan used a free scan, so it stays in My Plants as "Diagnosis ready" until the user saves or removes it.)
+- A scan is only written to the database when the user saves the plant or sends feedback. If they leave without doing either, nothing is stored and the resized photo file is deleted. (Changed 2026-12-07: this holds only for the demo diagnoser. A Kindwise scan used a free scan, so it stays in My Plants until the user saves or removes it: "Diagnosis ready" once the result is stored, "Finishing diagnosis…" before that. Exceptions that delete it: the photo is not a plant, "no clear problem" shown during the scan, or a retake while it is still waiting for its result. A "no clear problem" result that arrives in the background stays until the user opens it and taps Retake or Done.)
 - Saved photos are copied from the cache into the app's document folder (`photos/<scanId>.jpg`), so the OS can't clear them.
 - If a scan is already stored (feedback first) and the user changes answers, the stored scan is updated. A later save keeps the plant link; a later feedback never removes it.
 - A failed save only removes files that this save created. A photo an earlier save already stored is never deleted.
