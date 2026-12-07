@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { router } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
 import { insertPlant } from '@/storage/plantsRepo';
@@ -135,6 +136,38 @@ test('tapping a plant opens its plan once, and Back returns to My Plants', async
   // The guard is released, so it opens again.
   await fireEvent.press(screen.getByRole('button', { name: /^Old fern/ }));
   await waitFor(() => expect(view).toHavePathname('/plant/a'));
+});
+
+test('a double tap on a ready scan opens it once', async () => {
+  const view = await openMyPlants();
+  await persistScan(
+    mockSqlite.db(),
+    {
+      id: 'scan-r',
+      plantId: null,
+      photoPath: 'photos/scan-r.jpg',
+      diagnoserId: 'fake-v1',
+      modelResult: [{ conditionId: 'sunburn', confidence: 0.7 }],
+      answers: {},
+      finalResult: [{ conditionId: 'sunburn', confidence: 0.7 }],
+    },
+    '2026-10-20T09:00:00.000Z',
+  );
+  await revisit();
+  const row = await screen.findByRole('button', { name: /Diagnosis ready/ });
+  await act(async () => {
+    fireEvent.press(row);
+    fireEvent.press(row);
+  });
+  await waitFor(() => expect(view).not.toHavePathname('/plants'));
+  const stack = view.getRouterState()?.routes.find((r) => r.name === '__root')?.state ?? view.getRouterState();
+  expect(stack?.routes.filter((r) => r.name === 'scan')).toHaveLength(1);
+
+  // The guard is released, so it opens again.
+  await act(async () => router.back());
+  await waitFor(() => expect(view).toHavePathname('/plants'));
+  await fireEvent.press(await screen.findByRole('button', { name: /Diagnosis ready/ }));
+  await waitFor(() => expect(view).not.toHavePathname('/plants'));
 });
 
 test('a plant with no readable diagnosis is not a button', async () => {

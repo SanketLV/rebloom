@@ -4,7 +4,7 @@
 **Status**: draft
 **Author**: Sanket
 **Epic**: none (follows `kindwise-diagnosis`; followed by the day-7 check reminder)
-**Risk**: medium (nothing can be lost; the danger is advice that reads as certain, or a chemical used carelessly)
+**Risk**: high (a local database migration and a change to what removing a scan removes; otherwise the danger is advice that reads as certain, or a chemical used carelessly)
 
 **Sources**: artboard "08 Treatment" on the design canvas "Rebloom App Screens" · `.planning/specs/kindwise-diagnosis.md` (care notes are stored for this spec) · `review.md`
 
@@ -61,7 +61,7 @@ The design shows dated steps, "5 steps · about 2 weeks", a supplies list, Natur
 
 ## Data Model
 
-No change. Already stored on the phone:
+No new tables or columns. Migration 3 sets live, plant-less `done` scans back to `ready`, so scans that feedback had hidden reappear in My Plants; removing an unsaved scan also soft-deletes its feedback. Already stored on the phone:
 
 | Where | Used for |
 |---|---|

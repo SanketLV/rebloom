@@ -13,6 +13,7 @@ import { getPlantPlan, type PlantPlan } from '@/storage/plantsRepo';
 import { colors, spacing, type } from '@/theme/tokens';
 
 const FAILED = "Couldn't open this plant";
+const OPENING = 'Opening your plant';
 
 type Load =
   | { status: 'loading' }
@@ -40,8 +41,12 @@ export default function PlantPlanScreen() {
   }, [db, id, attempt]);
 
   // iOS has no live regions. Retry passes through 'loading', so a second failure is said again.
+  // Loading is said only if it lasts, so a quick read stays quiet.
   useEffect(() => {
     if (load.status === 'failed') AccessibilityInfo.announceForAccessibility(FAILED);
+    if (load.status !== 'loading') return;
+    const timer = setTimeout(() => AccessibilityInfo.announceForAccessibility(OPENING), 500);
+    return () => clearTimeout(timer);
   }, [load.status]);
 
   if (load.status === 'missing') return <Redirect href="/plants" />;
@@ -65,7 +70,7 @@ export default function PlantPlanScreen() {
       ) : (
         <View style={styles.middle}>
           {load.status === 'loading' ? (
-            <ActivityIndicator color={colors.primary} accessibilityLabel="Opening your plant" />
+            <ActivityIndicator color={colors.primary} accessibilityLabel={OPENING} />
           ) : (
             <>
               <Text accessibilityRole="alert" style={[type.title, styles.error]}>
