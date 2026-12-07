@@ -7,14 +7,12 @@ import { DemoTag } from '@/scan/components/DemoTag';
 import type { PlantSummary } from '@/storage/plantsRepo';
 import { colors, radius, spacing, type } from '@/theme/tokens';
 
-// Saved date in the user's own format; stored as UTC.
-const savedOn = (iso: string) =>
-  new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(iso));
+import { formatDay } from '../formatDay';
 
 // One row of My Plants. Status badges and plant detail come with the My Plants spec.
 export function PlantRow({ plant }: { plant: PlantSummary }) {
   const condition = plant.candidate ? candidateName(plant.candidate) : null;
-  const details = [plant.room, `Saved ${savedOn(plant.createdAt)}`].filter(Boolean).join(' · ');
+  const details = [plant.room, `Saved ${formatDay(plant.createdAt)}`].filter(Boolean).join(' · ');
   return (
     <View testID="plant-row" style={styles.row}>
       {plant.photoPath ? (
