@@ -49,6 +49,7 @@ test('shows the problem and the care groups, with chemical closed', async () => 
   expect(screen.getByRole('header', { name: 'Care and prevention' })).toBeOnTheScreen();
   expect(screen.getByText('Let the soil dry.')).toBeOnTheScreen();
   expect(screen.getByRole('header', { name: 'About this problem' })).toBeOnTheScreen();
+  expect(screen.getByRole('header', { name: 'Chemical treatment' })).toBeOnTheScreen();
   expect(chemical()).toBeCollapsed();
   expect(screen.queryByText('Use a fungicide.')).toBeNull();
   expect(screen.queryByText(SAFETY)).toBeNull();

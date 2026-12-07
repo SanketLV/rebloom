@@ -1,6 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { markVerdict } from '@/diagnosis/rejection';
 import { applyAnswers, applyQuestionAnswer } from '@/diagnosis/rerank';
 import type {
   Answer,
@@ -172,7 +173,16 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
       update((current) => ({ ...current, photoStored: true }));
     },
     setRejected(rejected) {
-      update((current) => ({ ...current, rejected }));
+      update((current) => {
+        const { diagnosis, result } = current;
+        if (!diagnosis || !result) return { ...current, rejected };
+        return {
+          ...current,
+          rejected,
+          diagnosis: markVerdict(diagnosis, result, rejected),
+          result: markVerdict(result, result, rejected),
+        };
+      });
     },
     markPersisted() {
       update((current) => ({ ...current, persisted: true, stage: 'done' }));

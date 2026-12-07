@@ -1,4 +1,5 @@
 import { treatmentFrom } from '@/diagnosis/kindwiseMap';
+import { isRejected } from '@/diagnosis/rejection';
 import type { Candidate, Treatment } from '@/diagnosis/types';
 
 import type { Db } from './db';
@@ -71,7 +72,7 @@ export type PlantPlan = {
   candidate: Candidate;
   treatment: Record<string, Treatment>;
   unsure: boolean;
-  // The user's live answer to "Was this right?" is "No".
+  // The user said "No" to the problem on top.
   rejected: boolean;
 };
 
@@ -95,7 +96,8 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
      WHERE p.id = ? AND p.deleted_at IS NULL`,
     [id],
   );
-  const candidate = row ? parseCandidates(row.final_result)[0] : undefined;
+  const candidates = row ? parseCandidates(row.final_result) : [];
+  const candidate = candidates[0];
   if (!row || !candidate) return null;
   return {
     name: row.name,
@@ -106,7 +108,7 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     treatment: treatmentFrom(parseJson(row.treatment)),
     // Anything but a clear "no" counts as unsure.
     unsure: row.low_confidence !== 0,
-    rejected: row.verdict === 'no',
+    rejected: isRejected(candidates, row.verdict === 'no'),
   };
 }
 

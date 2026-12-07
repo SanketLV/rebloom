@@ -45,7 +45,7 @@ From a scan result or a saved plant, the user reaches the care notes for the dia
 
 ### Nice to have
 
-- Built: if the user's latest feedback on the scan is `no`, the plan says "You said this diagnosis wasn't right.", hides chemical treatment, and a healthy result no longer says there is nothing to treat.
+- Built: if the user said `no` to the problem on top (the answer stays with that problem when edited answers re-rank), the plan says "You said this diagnosis wasn't right.", hides chemical treatment, and a healthy result no longer says there is nothing to treat.
 
 ### Out of scope
 

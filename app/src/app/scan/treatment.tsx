@@ -2,6 +2,7 @@ import { Redirect } from 'expo-router';
 
 import { isDemoDiagnoser, isSpeciesUnsure, isUnsure } from '@/diagnosis/confidence';
 import { KINDWISE_ID } from '@/diagnosis/kindwiseMap';
+import { isRejected } from '@/diagnosis/rejection';
 import type { Diagnosis } from '@/diagnosis/types';
 import { goBackOr, useAndroidBackOr } from '@/lib/goBack';
 import { TreatmentFrame, TreatmentPlan } from '@/plants/components/TreatmentPlan';
@@ -28,7 +29,7 @@ export default function TreatmentScreen() {
         photoUri={photo?.uri ?? null}
         subject={speciesLine(result)}
         demo={isDemoDiagnoser(result.diagnoserId)}
-        rejected={rejected}
+        rejected={isRejected(result.candidates, rejected)}
       />
     </TreatmentFrame>
   );

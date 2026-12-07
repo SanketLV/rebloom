@@ -84,16 +84,17 @@ function Chemical({ notes, unsure }: { notes: string[]; unsure: boolean }) {
   if (notes.length === 0) return null;
   return (
     <View style={styles.chemical}>
+      {/* Outside the button: a screen reader can't offer one element as heading and button. */}
+      <Text accessibilityRole="header" style={[type.section, styles.accent, styles.chemicalTitle]}>
+        Chemical treatment
+      </Text>
       <Pressable
         onPress={() => setOpen((value) => !value)}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         accessibilityLabel="Chemical treatment, products to handle with care"
         style={styles.chemicalHeader}>
-        <View style={styles.fill}>
-          <Text style={[type.section, styles.accent]}>Chemical treatment</Text>
-          <Text style={[type.small, styles.accent]}>Products to handle with care</Text>
-        </View>
+        <Text style={[type.small, styles.accent, styles.fill]}>Products to handle with care</Text>
         <Text style={[type.chip, styles.accent, styles.underline]}>{open ? 'Hide' : 'Show'}</Text>
       </Pressable>
       {open && (
@@ -265,8 +266,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     minHeight: touchTarget,
-    padding: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
   },
+  chemicalTitle: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg },
   chemicalBody: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, gap: spacing.md },
   safety: {
     padding: spacing.md,
