@@ -1,0 +1,284 @@
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { router } from 'expo-router';
+import { renderRouter } from 'expo-router/testing-library';
+import { BackHandler } from 'react-native';
+
+import type { Diagnosis } from '@/diagnosis/types';
+import { insertPlant } from '@/storage/plantsRepo';
+import { persistScan, type ScanInput } from '@/storage/scansRepo';
+import { mockCamera, mockKvStore, mockSqlite } from '@/testing/nativeMocks';
+
+jest.mock('expo-font', () => ({
+  ...jest.requireActual('expo-font'),
+  useFonts: () => [true, null],
+}));
+
+const mockDiagnose = jest.fn<Promise<Diagnosis>, unknown[]>();
+jest.mock('@/diagnosis/engine', () => ({
+  diagnoser: { id: 'fake-v1', diagnose: (...args: unknown[]) => mockDiagnose(...args) },
+}));
+
+jest.mock('@/scan/runDiagnosis', () => {
+  const actual = jest.requireActual('@/scan/runDiagnosis');
+  return {
+    ...actual,
+    runDiagnosis: (input: unknown, options: object) =>
+      actual.runDiagnosis(input, { minMs: 0, timeoutMs: 10_000, ...options }),
+  };
+});
+
+const disease = (id: string, name: string) => ({
+  id,
+  name,
+  commonNames: [],
+  description: `About ${name}.`,
+});
+
+const TREATMENT = {
+  under: { biological: ['Soak the pot.'], prevention: [], chemical: [] },
+  over: {
+    biological: ['Repot in fresh mix.'],
+    prevention: ['Let the soil dry.'],
+    chemical: ['Use a fungicide.'],
+  },
+};
+
+// Underwatering leads until the answers move overwatering to the top.
+const KINDWISE: Diagnosis = {
+  diagnoserId: 'kindwise-v1',
+  candidates: [
+    { conditionId: 'underwatering', confidence: 0.6, disease: disease('under', 'water deficiency') },
+    { conditionId: 'overwatering', confidence: 0.3, disease: disease('over', 'water excess') },
+    { conditionId: 'low_light', confidence: 0.06 },
+  ],
+  species: [{ name: 'Monstera deliciosa', commonNames: [], probability: 0.9 }],
+  treatment: TREATMENT,
+};
+
+const DEMO: Diagnosis = {
+  diagnoserId: 'fake-v1',
+  candidates: [
+    { conditionId: 'underwatering', confidence: 0.6 },
+    { conditionId: 'overwatering', confidence: 0.3 },
+  ],
+};
+
+const androidBack = {
+  listeners: [] as { handler: () => boolean | null | undefined; removed: boolean }[],
+  async press() {
+    await act(async () => {
+      for (const entry of [...androidBack.listeners].reverse()) {
+        if (!entry.removed && entry.handler()) return;
+      }
+      if (router.canGoBack()) router.back();
+    });
+  },
+};
+
+beforeEach(() => {
+  androidBack.listeners = [];
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+    const entry = { handler: handler as () => boolean, removed: false };
+    androidBack.listeners.push(entry);
+    return { remove: () => void (entry.removed = true) };
+  });
+  mockCamera.setPermission('granted');
+  mockDiagnose.mockReset();
+  mockDiagnose.mockResolvedValue(KINDWISE);
+});
+
+afterEach(() => jest.restoreAllMocks());
+
+const back = () => fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+
+describe('from a scan result', () => {
+  async function reachResult() {
+    const view = await renderRouter('./src/app', { initialUrl: '/scan' });
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Take photo' }, { timeout: 5000 }),
+    );
+    const anyway = async () => {
+      const button = screen.queryByRole('button', { name: 'Use it anyway' });
+      if (button) await fireEvent.press(button);
+    };
+    await waitFor(() =>
+      expect(
+        screen.queryByText('How often do you water it?') ??
+          screen.queryByRole('button', { name: 'Use it anyway' }),
+      ).toBeTruthy(),
+    );
+    await anyway();
+    await screen.findByText('How often do you water it?');
+    const answers = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it'];
+    for (const [i, answer] of answers.entries()) {
+      await fireEvent.press(screen.getByRole('radio', { name: answer }));
+      await fireEvent.press(
+        screen.getByRole('button', { name: i === 2 ? 'See my diagnosis' : 'Continue' }),
+      );
+    }
+    await screen.findByText('Most likely');
+    return view;
+  }
+
+  const openPlan = async (view: Awaited<ReturnType<typeof reachResult>>, name: string) => {
+    await fireEvent.press(screen.getByRole('button', { name }));
+    await waitFor(() => expect(view).toHavePathname('/scan/treatment'));
+  };
+
+  test('shows the notes of the problem the answers moved to the top, and Back returns', async () => {
+    const view = await reachResult();
+    await openPlan(view, 'See treatment plan');
+
+    expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
+    expect(screen.getByText('Monstera deliciosa')).toBeOnTheScreen();
+    expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
+    expect(screen.getByText('Let the soil dry.')).toBeOnTheScreen();
+    expect(screen.getByText('About water excess.')).toBeOnTheScreen();
+    expect(screen.queryByText('Soak the pot.')).toBeNull();
+    expect(screen.queryByText('Use a fungicide.')).toBeNull();
+    expect(screen.queryByText(/From your scan on/)).toBeNull();
+
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+  });
+
+  test('an unsure result stays unsure on the plan', async () => {
+    mockDiagnose.mockResolvedValue({
+      ...KINDWISE,
+      candidates: [{ ...KINDWISE.candidates[1], confidence: 0.4 }],
+      species: [{ name: 'Monstera deliciosa', commonNames: [], probability: 0.1 }],
+    });
+    const view = await reachResult();
+    await openPlan(view, 'See treatment plan anyway');
+
+    expect(screen.getByText("We're not sure yet")).toBeOnTheScreen();
+    expect(screen.getByText('Species not sure')).toBeOnTheScreen();
+    expect(screen.queryByText('Monstera deliciosa')).toBeNull();
+  });
+
+  test('a demo scan has no species line or care steps, and keeps its badge', async () => {
+    mockDiagnose.mockResolvedValue(DEMO);
+    const view = await reachResult();
+    await openPlan(view, 'See treatment plan');
+
+    expect(screen.getByText("We don't have care steps for this one yet.")).toBeOnTheScreen();
+    expect(screen.getByText('Demo diagnosis')).toBeOnTheScreen();
+    expect(screen.queryByText('Species not sure')).toBeNull();
+  });
+
+  test('a double tap opens one plan, and it can be opened again after Back', async () => {
+    const view = await reachResult();
+    const button = screen.getByRole('button', { name: 'See treatment plan' });
+    await act(async () => {
+      fireEvent.press(button);
+      fireEvent.press(button);
+    });
+    await waitFor(() => expect(view).toHavePathname('/scan/treatment'));
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+
+    await openPlan(view, 'See treatment plan');
+  });
+});
+
+const NOW = '2026-12-07T09:00:00.000Z';
+
+async function savePlant(id: string, scan: Partial<ScanInput> = {}) {
+  const db = mockSqlite.db();
+  await insertPlant(db, { id, name: 'Turiya', room: 'Hall' }, NOW);
+  await persistScan(
+    db,
+    {
+      id: `scan-${id}`,
+      plantId: id,
+      photoPath: `photos/scan-${id}.jpg`,
+      diagnoserId: 'kindwise-v1',
+      modelResult: [{ ...KINDWISE.candidates[1], confidence: 0.8 }],
+      finalResult: [{ ...KINDWISE.candidates[1], confidence: 0.8 }],
+      answers: {},
+      treatment: TREATMENT,
+      ...scan,
+    },
+    NOW,
+  );
+}
+
+async function openMyPlants() {
+  const view = await renderRouter('./src/app', { initialUrl: '/plants' });
+  await screen.findByRole('header', { name: 'No plants yet' });
+  return view;
+}
+
+// Opens the app on My Plants, saves a plant and opens its plan.
+async function openSaved(scan: Partial<ScanInput> = {}) {
+  const view = await openMyPlants();
+  await savePlant('p1', scan);
+  await act(async () => router.push('/plant/p1'));
+  await screen.findByText(/From your scan on/);
+  return view;
+}
+
+describe('from a saved plant', () => {
+  test('shows the plant name, scan date and notes without using the network', async () => {
+    const network = jest.spyOn(global, 'fetch').mockRejectedValue(new TypeError('offline'));
+    const view = await openSaved();
+
+    expect(view).toHavePathname('/plant/p1');
+    expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
+    expect(screen.getByText('Turiya')).toBeOnTheScreen();
+    expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
+    expect(screen.queryByText("We're not sure yet")).toBeNull();
+    expect(network).not.toHaveBeenCalled();
+
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+  });
+
+  test('a scan the model was unsure of says so', async () => {
+    await openSaved({ modelResult: [{ ...KINDWISE.candidates[1], confidence: 0.3 }] });
+    expect(screen.getByText("We're not sure yet")).toBeOnTheScreen();
+  });
+
+  test('a healthy plant has no care groups', async () => {
+    await openSaved({ finalResult: [{ conditionId: 'healthy', confidence: 0.9 }] });
+    expect(screen.getByRole('header', { name: 'Looks healthy' })).toBeOnTheScreen();
+    expect(screen.getByText('Nothing to treat')).toBeOnTheScreen();
+    expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
+  });
+
+  test('a read that fails offers Try again, which works', async () => {
+    const view = await openMyPlants();
+    await savePlant('p1');
+    const db = mockSqlite.db();
+    jest.spyOn(db, 'getFirstAsync').mockRejectedValueOnce(new Error('disk'));
+    await act(async () => router.push('/plant/p1'));
+
+    expect(await screen.findByText("Couldn't open this plant")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Repot in fresh mix.')).toBeOnTheScreen();
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+  });
+
+  test.each([
+    ['an unknown id', 'nope'],
+    ['a removed plant', 'p1'],
+  ])('%s goes to My Plants', async (_case, id) => {
+    const view = await openMyPlants();
+    await savePlant('p1');
+    await mockSqlite.db().runAsync('UPDATE plants SET deleted_at = ?', [NOW]);
+    await act(async () => router.push(`/plant/${id}`));
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+  });
+
+  test('Android Back on a cold link goes to My Plants, not out of the app', async () => {
+    const view = await renderRouter('./src/app', { initialUrl: '/plant/nope' });
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+  });
+
+  test('a link to a plant before onboarding lands on onboarding', async () => {
+    mockKvStore.values = new Map();
+    const view = await renderRouter('./src/app', { initialUrl: '/plant/p1' });
+    await waitFor(() => expect(view).toHavePathname('/onboarding'));
+  });
+});

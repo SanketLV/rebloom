@@ -355,7 +355,7 @@ describe('Result', () => {
     expect(screen.queryByText(/monstera/i)).toBeNull();
   });
 
-  test('"See treatment plan" opens the treatment placeholder', async () => {
+  test('"See treatment plan" opens the treatment plan', async () => {
     const view = await reachResult();
     await fireEvent.press(screen.getByRole('button', { name: 'See treatment plan' }));
     await waitFor(() => expect(view).toHavePathname('/scan/treatment'));

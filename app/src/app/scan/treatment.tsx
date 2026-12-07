@@ -1,20 +1,34 @@
-import { ChevronLeftIcon } from '@/components/icons';
-import { IconButton } from '@/components/IconButton';
-import { Placeholder } from '@/components/Placeholder';
-import { goBackOr, useAndroidBackOr } from '@/lib/goBack';
-import { colors } from '@/theme/tokens';
+import { Redirect } from 'expo-router';
 
+import { isDemoDiagnoser, isSpeciesUnsure, isUnsure } from '@/diagnosis/confidence';
+import { KINDWISE_ID } from '@/diagnosis/kindwiseMap';
+import type { Diagnosis } from '@/diagnosis/types';
+import { goBackOr, useAndroidBackOr } from '@/lib/goBack';
+import { TreatmentFrame, TreatmentPlan } from '@/plants/components/TreatmentPlan';
+import { treatmentView } from '@/plants/treatmentView';
+import { useScanSession } from '@/scan/session';
+
+// Demo results carry no species at all, so they get no species line.
+function speciesLine(result: Diagnosis): string | null {
+  if (result.diagnoserId !== KINDWISE_ID) return null;
+  return isSpeciesUnsure(result) ? 'Species not sure' : (result.species?.[0]?.name ?? null);
+}
+
+// The plan for the scan on screen; a saved plant's plan is /plant/[id].
 export default function TreatmentScreen() {
-  useAndroidBackOr('/');
+  const { diagnosis, result, photo } = useScanSession().state;
+  useAndroidBackOr('/plants');
+  // A deep link or a restart has no scan to show.
+  if (!result || result.candidates.length === 0) return <Redirect href="/plants" />;
+
   return (
-    <Placeholder
-      title="Treatment plan"
-      artboard="08 Treatment"
-      action={
-        <IconButton label="Back" onPress={() => goBackOr('/')}>
-          <ChevronLeftIcon color={colors.text} size={22} />
-        </IconButton>
-      }
-    />
+    <TreatmentFrame onBack={() => goBackOr('/plants')}>
+      <TreatmentPlan
+        view={treatmentView(result.candidates[0], result.treatment, isUnsure(result, diagnosis))}
+        photoUri={photo?.uri ?? null}
+        subject={speciesLine(result)}
+        demo={isDemoDiagnoser(result.diagnoserId)}
+      />
+    </TreatmentFrame>
   );
 }

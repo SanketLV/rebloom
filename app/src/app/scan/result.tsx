@@ -65,11 +65,11 @@ export default function ResultScreen() {
   const [rooms, setRooms] = useState<string[]>([]);
   const { diagnosis, result, photo, answers, stage } = session.state;
 
-  // One question screen per tap, even a double one. Cleared when Result is shown again.
-  const editing = useRef(false);
+  // One pushed screen per tap, even a double one. Cleared when Result is shown again.
+  const opening = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      editing.current = false;
+      opening.current = false;
     }, []),
   );
 
@@ -107,10 +107,10 @@ export default function ResultScreen() {
   const low = isUnsure(result, diagnosis);
   const chips = answerChips(answers);
   const retake = () => router.dismissTo('/scan');
-  const editAnswers = () => {
-    if (editing.current) return;
-    editing.current = true;
-    router.push('/scan/questions');
+  const open = (screen: '/scan/questions' | '/scan/treatment') => {
+    if (opening.current) return;
+    opening.current = true;
+    router.push(screen);
   };
 
   const openSave = () => {
@@ -270,7 +270,7 @@ export default function ResultScreen() {
               </View>
             )}
             <View style={styles.editAnswers}>
-              <TextButton label="Edit answers" onPress={editAnswers} />
+              <TextButton label="Edit answers" onPress={() => open('/scan/questions')} />
             </View>
             {typeof result.scansLeft === 'number' && (
               <Text style={[type.small, styles.subtitle]}>{scansLeftText(result.scansLeft)}</Text>
@@ -289,13 +289,13 @@ export default function ResultScreen() {
               <Button label="Retake photo" onPress={retake} />
               <TextButton
                 label="See treatment plan anyway"
-                onPress={() => router.push('/scan/treatment')}
+                onPress={() => open('/scan/treatment')}
               />
               <TextButton label="Save to My Plants" onPress={openSave} />
             </>
           ) : (
             <>
-              <Button label="See treatment plan" onPress={() => router.push('/scan/treatment')} />
+              <Button label="See treatment plan" onPress={() => open('/scan/treatment')} />
               <TextButton label="Save to My Plants" onPress={openSave} />
               <TextButton label="Retake photo" onPress={retake} />
             </>
