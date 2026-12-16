@@ -160,7 +160,7 @@ describe('sweepOrphanPhotos', () => {
   test('deletes stored photos no scan points to and keeps the rest', async () => {
     const db = await migratedDb();
     const row = {
-      plantId: null,
+      plantId: 'p1',
       diagnoserId: 'fake-v1',
       modelResult: [],
       answers: {},

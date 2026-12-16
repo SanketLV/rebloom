@@ -31,7 +31,7 @@ function storeSession(options: Parameters<typeof fakeSession>[0] = {}) {
 async function signInWithCode() {
   const client = getSupabase()!;
   return setSessionFromAuth(
-    await client.auth.verifyOtp({ email: 'sam@example.com', token: '123456', type: 'email' }),
+    client.auth.verifyOtp({ email: 'sam@example.com', token: '123456', type: 'email' }),
   );
 }
 
@@ -144,7 +144,7 @@ describe('reading the session', () => {
     expect(await getSession()).toEqual({ ok: false, error: 'not_configured' });
     expect(await getCurrentUser()).toEqual({ ok: false, error: 'not_configured' });
     expect(await signOut()).toEqual({ ok: false, error: 'not_configured' });
-    expect(await setSessionFromAuth({ data: { session: null }, error: null })).toEqual({
+    expect(await setSessionFromAuth(Promise.resolve({ data: { session: null }, error: null }))).toEqual({
       ok: false,
       error: 'not_configured',
     });
@@ -179,7 +179,7 @@ describe('setSessionFromAuth', () => {
   });
 
   test('a result with no session and no error is unknown', async () => {
-    expect(await setSessionFromAuth({ data: { session: null }, error: null })).toEqual({
+    expect(await setSessionFromAuth(Promise.resolve({ data: { session: null }, error: null }))).toEqual({
       ok: false,
       error: 'unknown',
     });
@@ -958,6 +958,37 @@ describe('late sign-ins (real client)', () => {
     resetSessionForTests();
     return getCurrentUser();
   }
+
+  test('a scan does not wait on an earlier scan whose sign-up an email sign-in has overtaken', async () => {
+    const signup = server.holdNext('signup');
+    const first = ensureScanSession();
+    await until(signup.arrived);
+    expect((await signInByEmail()).ok).toBe(true);
+
+    expect(await ensureScanSession()).toMatchObject({ ok: true, value: { id: EMAIL } });
+    signup.release();
+    expect(await first).toEqual({ ok: false, error: 'unknown' });
+  });
+
+  // PR #47 review: the older attempt's sign-up must not join the newer attempt's pending restore.
+  test('two overlapping restores of a dead stash: the older scan still gets an anonymous account', async () => {
+    await stashAnonymous(3600);
+    const firstRestore = server.holdNext('user', { mode: 'rejected' });
+    const older = ensureScanSession();
+    await until(firstRestore.arrived);
+    // A wrong email code signs nobody in, but it overtakes the first restore.
+    server.holdNext('verify', { mode: 'rejected' }).release();
+    expect((await signInByEmail()).ok).toBe(false);
+    const secondRestore = server.holdNext('user', { mode: 'rejected' });
+    const newer = ensureScanSession();
+    await until(secondRestore.arrived);
+
+    firstRestore.release();
+    await flush();
+    secondRestore.release();
+
+    expect(await older).toMatchObject({ ok: true, value: { isAnonymous: true } });
+    expect(await newer).toMatchObject({ ok: true, value: { isAnonymous: true } });  });
 
   test('a restart after a late anonymous answer: the email account', async () => {
     const signup = server.holdNext('signup');

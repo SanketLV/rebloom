@@ -1,6 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { markVerdict } from '@/diagnosis/rejection';
 import { applyAnswers, applyQuestionAnswer } from '@/diagnosis/rerank';
 import type {
   Answer,
@@ -13,7 +14,7 @@ import type {
 import { deleteCachedPhoto } from '@/photos/photos';
 
 // Where the scan's row stands (kindwise-diagnosis plan D5): none (nothing written), pending (sent,
-// no result yet), ready (result here, not saved), done (saved or feedback given).
+// no result yet), ready (result here, not saved), done (saved as a plant).
 export type ScanStage = 'none' | 'pending' | 'ready' | 'done';
 
 // One scan, from the shutter to Save. Lives only while the scan modal is open.
@@ -35,6 +36,8 @@ export type ScanState = {
   // The photo has been copied to document/photos/.
   photoStored: boolean;
   stage: ScanStage;
+  // The user answered "No" to "Was this right?". Only the treatment plan reads it.
+  rejected?: boolean;
 };
 
 export type ScanSession = {
@@ -48,7 +51,9 @@ export type ScanSession = {
   // Puts earlier answers back (an edit the user backed out of).
   restoreAnswers(answers: Answers, questionAnswer?: QuestionAnswer): void;
   markPhotoStored(): void;
-  markPersisted(): void;
+  // 'ready': the scan is stored but is not a plant yet (feedback).
+  markPersisted(stage?: 'ready' | 'done'): void;
+  setRejected(rejected: boolean): void;
   // The stored photo and pending row exist (written before the photo is sent). Only for `scanId`:
   // a late call for a scan the user already replaced changes nothing.
   markPending(scanId: string): void;
@@ -63,6 +68,7 @@ export type ScanSession = {
     diagnosis: Diagnosis | null;
     answers?: Answers;
     questionAnswer?: QuestionAnswer;
+    rejected?: boolean;
   }): void;
 };
 
@@ -168,8 +174,20 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     markPhotoStored() {
       update((current) => ({ ...current, photoStored: true }));
     },
-    markPersisted() {
-      update((current) => ({ ...current, persisted: true, stage: 'done' }));
+    setRejected(rejected) {
+      update((current) => {
+        const { diagnosis, result } = current;
+        if (!diagnosis || !result) return { ...current, rejected };
+        return {
+          ...current,
+          rejected,
+          diagnosis: markVerdict(diagnosis, result, rejected),
+          result: markVerdict(result, result, rejected),
+        };
+      });
+    },
+    markPersisted(stage = 'done') {
+      update((current) => ({ ...current, persisted: true, stage }));
     },
     markPending(scanId) {
       update((current) =>
@@ -189,7 +207,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
         return { ...current, stage: 'none', persisted: false, photoStored: false };
       });
     },
-    resume({ scanId, photo, diagnosis, answers = {}, questionAnswer }) {
+    resume({ scanId, photo, diagnosis, answers = {}, questionAnswer, rejected }) {
       // Answered before: the result is ready to show.
       const answered = Object.keys(answers).length > 0 || questionAnswer !== undefined;
       update((current) => {
@@ -201,6 +219,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
           diagnosis,
           answers,
           questionAnswer,
+          rejected,
           result: diagnosis && answered ? rerank(diagnosis, answers, questionAnswer) : null,
           persisted: true,
           photoStored: true,

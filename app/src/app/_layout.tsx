@@ -103,6 +103,7 @@ function RootStack() {
               options={{ presentation: 'fullScreenModal', headerShown: false }}
             />
             <Stack.Screen name="account" options={{ headerShown: false }} />
+            <Stack.Screen name="plant/[id]" options={{ headerShown: false }} />
             <Stack.Screen
               name="settings"
               options={{

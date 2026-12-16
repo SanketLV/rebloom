@@ -227,3 +227,29 @@ test('closing a scan with an unsaved result keeps it and its stored photo for My
   expect(row.deleted_at).toBeNull();
   expect(fakeFs.has(`${DOCUMENT}/${row.photo_path}`)).toBe(true);
 });
+
+async function reachResult() {
+  const view = await shoot();
+  await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+  await fireEvent.press(screen.getByRole('radio', { name: 'Yes' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+  await skipOurQuestions();
+  await waitFor(() => expect(view).toHavePathname('/scan/result'));
+  return view;
+}
+
+test('feedback on an unsaved result keeps it in My Plants, with the "No" remembered', async () => {
+  const view = await reachResult();
+  await fireEvent.press(screen.getByRole('button', { name: "Doesn't look right?" }));
+  await fireEvent.press(screen.getByRole('button', { name: 'No' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'Something else' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Save my answer' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Done' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+  await waitFor(() => expect(view).toHavePathname('/plants'));
+
+  await fireEvent.press(await screen.findByText('Diagnosis ready · See result'));
+  await waitFor(() => expect(view).toHavePathname('/scan/result'));
+  await fireEvent.press(screen.getByRole('button', { name: 'See treatment plan' }));
+  expect(await screen.findByText("You said this diagnosis wasn't right.")).toBeOnTheScreen();
+});

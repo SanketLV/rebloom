@@ -15,7 +15,7 @@
 
 import { admin, caller } from '../_shared/caller.ts';
 import { discard, drainDeletions, forget, kindwise, KINDWISE_BASE, KINDWISE_KEY } from '../_shared/kindwise.ts';
-import { createBody, identificationUrl, kindwiseStatus, logSafe, mapResult, validateBody } from './kindwise.ts';
+import { createBody, identificationUrl, kindwiseStatus, logSafe, mapResult, resultUrl, validateBody } from './kindwise.ts';
 
 // 3 photos of 2 MB as base64, plus room for the JSON around them.
 const MAX_BODY_BYTES = 3 * Math.ceil((2 * 1024 * 1024) / 3) * 4 + 64 * 1024;
@@ -39,7 +39,7 @@ class Upstream extends Error {}
 async function poll(token: string, budgetMs: number): Promise<unknown | null> {
   const until = Date.now() + budgetMs;
   for (;;) {
-    const r = await kindwise('GET', identificationUrl(KINDWISE_BASE, token)).catch(() => null);
+    const r = await kindwise('GET', resultUrl(KINDWISE_BASE, token)).catch(() => null);
     if (r?.ok) {
       const raw = await r.json().catch(() => null);
       const status = kindwiseStatus(raw);

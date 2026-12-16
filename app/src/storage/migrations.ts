@@ -54,6 +54,11 @@ export const MIGRATIONS: string[] = [
   -- My Plants lists scans that aren't a plant yet and haven't finished.
   CREATE INDEX idx_scans_unfinished ON scans(status) WHERE deleted_at IS NULL AND plant_id IS NULL;
   `,
+  // 3: feedback on an unsaved scan used to mark it done, which hid it from My Plants. Done now means
+  // saved as a plant, so bring those scans back. Only the status changes.
+  `
+  UPDATE scans SET status = 'ready' WHERE plant_id IS NULL AND status = 'done' AND deleted_at IS NULL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

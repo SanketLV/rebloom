@@ -118,7 +118,12 @@ export function startFakeKindwise() {
         if (found.word === 'slow' || found.gets < 2) {
           return send(200, { access_token: token, status: 'IN_PROGRESS', completed: null, result: null });
         }
-        return send(200, { access_token: token, status: 'COMPLETED', completed: Date.now() / 1000, result: RESULTS[found.word] ?? SICK });
+        const full = RESULTS[found.word] ?? SICK;
+        // Like plant.id: details come only on the request that asks for them, not remembered from the create.
+        const result = url.searchParams.has('details')
+          ? full
+          : JSON.parse(JSON.stringify(full, (key, value) => (key === 'details' ? undefined : value)));
+        return send(200, { access_token: token, status: 'COMPLETED', completed: Date.now() / 1000, result });
       }
       return send(405);
     });

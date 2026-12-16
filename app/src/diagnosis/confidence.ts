@@ -26,3 +26,8 @@ export const SPECIES_UNSURE = 0.3;
 export function isSpeciesUnsure(diagnosis: Diagnosis): boolean {
   return (diagnosis.species?.[0]?.probability ?? 0) < SPECIES_UNSURE;
 }
+
+// Answers re-weight the model's guesses but can't make an unsure photo sure.
+export function isUnsure(result: Diagnosis, model: Diagnosis | null): boolean {
+  return isLowConfidence(result) || (model !== null && isLowConfidence(model));
+}

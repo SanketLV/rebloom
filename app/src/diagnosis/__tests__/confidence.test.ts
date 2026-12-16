@@ -1,5 +1,5 @@
 import { CONDITIONS, CONDITION_IDS } from '../conditions';
-import { headerLabel, isDemoDiagnoser, isLowConfidence, LOW_CONFIDENCE } from '../confidence';
+import { headerLabel, isDemoDiagnoser, isLowConfidence, isUnsure, LOW_CONFIDENCE } from '../confidence';
 import type { ConditionId, Diagnosis } from '../types';
 
 const diagnosis = (...pairs: [ConditionId, number][]): Diagnosis => ({
@@ -44,4 +44,13 @@ test('every condition has a lowercase short name for the header card', () => {
 test('fake diagnosers are demo diagnosers, real ones are not', () => {
   expect(isDemoDiagnoser('fake-v1')).toBe(true);
   expect(isDemoDiagnoser('tflite-v1')).toBe(false);
+});
+
+test('an unsure photo stays unsure when the answers lift the top result', () => {
+  const model = diagnosis(['overwatering', 0.4]);
+  const result = diagnosis(['overwatering', 0.8]);
+  expect(isUnsure(result, model)).toBe(true);
+  expect(isUnsure(result, result)).toBe(false);
+  expect(isUnsure(result, null)).toBe(false);
+  expect(isUnsure(model, null)).toBe(true);
 });

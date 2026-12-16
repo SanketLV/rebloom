@@ -1,8 +1,23 @@
+import * as fc from 'fast-check';
+
 import { createTestDb, type TestDb } from '@/testing/sqljs';
 
 import { migrate } from '../migrations';
-import { insertPlant, listPlants, listRooms, listUnfinishedScans } from '../plantsRepo';
-import { discardScan, insertPendingScan, markReady, persistScan, type ScanInput } from '../scansRepo';
+import {
+  getPlantPlan,
+  insertPlant,
+  listPlants,
+  listRooms,
+  listUnfinishedScans,
+} from '../plantsRepo';
+import {
+  discardScan,
+  insertPendingScan,
+  markReady,
+  persistScan,
+  replaceFeedback,
+  type ScanInput,
+} from '../scansRepo';
 
 const at = (minute: number) => `2026-10-24T10:${String(minute).padStart(2, '0')}:00.000Z`;
 
@@ -119,4 +134,112 @@ test('unfinished scans: pending and ready ones without a plant, newest first', a
     { id: 'new', photoPath: 'photos/new.jpg', status: 'ready', createdAt: at(2), ownerId: null },
     { id: 'old', photoPath: 'photos/old.jpg', status: 'pending', createdAt: at(1), ownerId: null },
   ]);
+});
+
+describe('getPlantPlan', () => {
+  const kindwise = (extra: Partial<ScanInput> = {}): Partial<ScanInput> => ({
+    diagnoserId: 'kindwise-v1',
+    treatment: { d1: { biological: ['Repot.'], prevention: [], chemical: [] } },
+    ...extra,
+  });
+
+  beforeEach(async () => {
+    await insertPlant(db, { id: 'p1', name: 'Fern', room: null }, at(0));
+  });
+
+  test('reads the plant with its latest scan', async () => {
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    await persistScan(
+      db,
+      scanFor('p1', 's2', kindwise({ finalResult: [{ conditionId: 'sunburn', confidence: 0.7 }] })),
+      at(2),
+    );
+    expect(await getPlantPlan(db, 'p1')).toEqual({
+      name: 'Fern',
+      photoPath: 'photos/s2.jpg',
+      scannedAt: at(2),
+      diagnoserId: 'kindwise-v1',
+      candidate: { conditionId: 'sunburn', confidence: 0.7 },
+      treatment: { d1: { biological: ['Repot.'], prevention: [], chemical: [] } },
+      unsure: false,
+      rejected: false,
+    });
+  });
+
+  test('is rejected only while the live feedback says no', async () => {
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    const answer = (id: string, verdict: 'no' | 'yes' | 'not_sure') =>
+      replaceFeedback(db, { id, scanId: 's1', verdict, userGuess: null }, at(2));
+    await answer('f1', 'no');
+    expect((await getPlantPlan(db, 'p1'))?.rejected).toBe(true);
+    await answer('f2', 'yes');
+    expect((await getPlantPlan(db, 'p1'))?.rejected).toBe(false);
+    await answer('f3', 'not_sure');
+    expect((await getPlantPlan(db, 'p1'))?.rejected).toBe(false);
+  });
+
+  test('property: after any run of answers, only the last one counts', async () => {
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    let n = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom('yes' as const, 'no' as const, 'not_sure' as const), {
+          minLength: 1,
+          maxLength: 8,
+        }),
+        async (verdicts) => {
+          for (const verdict of verdicts) {
+            n += 1;
+            await replaceFeedback(
+              db,
+              { id: `f${n}`, scanId: 's1', verdict, userGuess: null },
+              at(2),
+            );
+          }
+          expect((await getPlantPlan(db, 'p1'))?.rejected).toBe(verdicts.at(-1) === 'no');
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  test('keeps a scan unsure when the model was, whatever the answers did', async () => {
+    await persistScan(
+      db,
+      scanFor('p1', 's1', { modelResult: [{ conditionId: 'overwatering', confidence: 0.3 }] }),
+      at(1),
+    );
+    expect((await getPlantPlan(db, 'p1'))?.unsure).toBe(true);
+  });
+
+  test('skips a deleted scan', async () => {
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    await persistScan(db, scanFor('p1', 's2'), at(2));
+    await db.runAsync('UPDATE scans SET deleted_at = ? WHERE id = ?', [at(3), 's2']);
+    expect((await getPlantPlan(db, 'p1'))?.photoPath).toBe('photos/s1.jpg');
+  });
+
+  test('is null for an unknown plant, a deleted plant, or a plant with no scan', async () => {
+    expect(await getPlantPlan(db, 'nope')).toBeNull();
+    expect(await getPlantPlan(db, 'p1')).toBeNull();
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    await db.runAsync('UPDATE plants SET deleted_at = ? WHERE id = ?', [at(2), 'p1']);
+    expect(await getPlantPlan(db, 'p1')).toBeNull();
+  });
+
+  test('is null when the stored result cannot be read', async () => {
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    await db.runAsync("UPDATE scans SET final_result = 'broken' WHERE id = 's1'", []);
+    expect(await getPlantPlan(db, 'p1')).toBeNull();
+  });
+
+  test.each(['broken', '[]', 'null', '"text"', '{"d1":7}'])(
+    'unreadable notes (%s) give no notes, not a failure',
+    async (raw) => {
+      await persistScan(db, scanFor('p1', 's1', kindwise()), at(1));
+      await db.runAsync("UPDATE scans SET treatment = ? WHERE id = 's1'", [raw]);
+      const plan = await getPlantPlan(db, 'p1');
+      expect(Object.values(plan!.treatment).flatMap((t) => Object.values(t).flat())).toEqual([]);
+    },
+  );
 });

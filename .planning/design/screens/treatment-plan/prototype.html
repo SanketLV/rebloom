@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rebloom: treatment plan prototype</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Figtree:wght@400;600;700&display=swap">
+<style>
+  /* Values copied from app/src/theme/tokens.ts */
+  :root{
+    --bg:#E8E9DF;--surface:#FAFAF5;--text:#1E2619;--textSecondary:#4F5947;--line:#D4D7C6;--primary:#2E3D28;
+    --accent:#5A3E2B;--accentTint:#F2DFC2;--healthy:#2F7041;--healthyBg:#DCEBD9;--warning:#8A5600;--warningBg:#F6E3BD;
+    --onPrimary:#FFFFFF;--photoBg:#CFC8B6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none!important}
+  body{background:var(--line);color:var(--text);font-family:Figtree,system-ui,sans-serif;padding:24px}
+  .note{max-width:70ch;margin-bottom:20px;font-size:14px;line-height:19px}
+  .grid{display:flex;flex-wrap:wrap;gap:24px}
+  figure figcaption{font-size:14px;font-weight:700;margin-bottom:8px}
+  .phone{width:375px;height:667px;background:var(--bg);border-radius:32px;overflow:hidden;display:flex;flex-direction:column}
+  .bar{display:flex;align-items:center;padding:12px 8px 4px}
+  .back{width:44px;height:44px;border:0;background:none;font-size:26px;color:var(--text)}
+  .bar b{flex:1;text-align:center;font-size:16px;font-weight:600;margin-right:44px}
+  .scroll{flex:1;overflow-y:auto;padding:8px 16px 32px;display:flex;flex-direction:column;gap:12px}
+  .who{display:flex;gap:12px;align-items:center}
+  .photo{width:64px;height:64px;border-radius:14px;background:var(--photoBg);flex-shrink:0}
+  .plant{font-size:14px;line-height:19px;color:var(--textSecondary)}
+  .likely{font-size:13px;line-height:17px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--textSecondary);margin-top:4px}
+  .stack{flex-direction:column;align-items:flex-start}
+  .big h1{font-size:45px;line-height:51px}
+  .big .plant,.big .likely{font-size:26px;line-height:34px}
+  .big .unsure b{font-size:32px}
+  .big .unsure span{font-size:26px;line-height:34px}
+  h1{font:700 28px/32px "Bricolage Grotesque",Figtree,sans-serif}
+  h2{font-size:18px;line-height:24px;font-weight:700}
+  .tag{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;background:var(--accentTint);color:var(--accent);font-size:13px;font-weight:700}
+  .unsure{padding:12px;border-radius:14px;background:var(--warningBg);border:1px solid var(--warning);flex-shrink:0}
+  .unsure b{display:block;color:var(--warning);font-size:16px}
+  .unsure span{font-size:13px;line-height:17px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px;flex-shrink:0}
+  ul{list-style:none;display:flex;flex-direction:column;gap:12px}
+  li{display:flex;gap:12px;font-size:16px;line-height:22px}
+  li::before{content:"";width:8px;height:8px;border-radius:4px;background:var(--primary);margin-top:7px;flex-shrink:0}
+  .chem{background:var(--accentTint);border-radius:20px;flex-shrink:0}
+  .chem button{width:100%;min-height:64px;display:flex;align-items:center;gap:12px;text-align:left;border:0;background:none;padding:12px 16px;color:var(--accent);font-family:inherit;cursor:pointer}
+  .chem button span{flex:1}
+  .chem button b{display:block;font-size:18px}
+  .chem button small{font-size:13px}
+  .chem button i{font-style:normal;font-size:14px;font-weight:600;text-decoration:underline}
+  .chem .body{padding:0 16px 16px;display:flex;flex-direction:column;gap:12px}
+  .chem li::before{background:var(--accent)}
+  .safety{padding:12px;border-radius:14px;background:var(--surface);border:1px solid var(--warning);color:var(--text);font-size:16px;font-weight:600;line-height:22px}
+  .notsure{font-size:16px;line-height:22px;font-weight:600;color:var(--accent)}
+  .about p{font-size:14px;line-height:19px;color:var(--textSecondary);padding:0 4px}
+  .about h2{padding:0 4px;margin-bottom:4px}
+  .empty{font-size:16px;line-height:22px}
+  .healthy{background:var(--healthyBg);border-color:var(--healthyBg)}
+  .healthy h2{color:var(--healthy)}
+  .center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+  .primary{height:56px;width:100%;border:0;border-radius:14px;background:var(--primary);color:var(--onPrimary);font:700 17px Figtree,sans-serif}
+  .list{flex:1;padding:24px 16px;display:flex;flex-direction:column;gap:12px}
+  .list h3{font:700 36px/40px "Bricolage Grotesque",Figtree,sans-serif}
+  .row{display:flex;gap:12px;align-items:center;padding:12px;border-radius:20px;background:var(--surface);border:1px solid var(--line);cursor:pointer;text-align:left;font-family:inherit;color:var(--text)}
+  .row div.t{flex:1;display:flex;flex-direction:column;gap:2px}
+  .row b{font-size:16px}
+  .row small{font-size:13px;color:var(--textSecondary)}
+  .row em{font-style:normal;font-size:14px;font-weight:600}
+  .chev{color:var(--textSecondary);font-size:22px}
+  :focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+</style>
+</head>
+<body>
+<p class="note"><b>Prototype.</b> The care text is example wording, not real Kindwise output. The grey square stands for the user's own photo. Tap "Chemical treatment" to open and close it.</p>
+<div class="grid" id="grid"></div>
+<script>
+const EX = {
+  natural: ['Remove leaves that are soft or fully yellow.', 'If roots are brown and mushy, cut them off with clean scissors and repot in fresh mix.'],
+  care: ['Water only when the top few centimetres of soil are dry.', 'Use a pot with a drainage hole.', 'Empty the saucer after watering.'],
+  chem: ['A fungicide labelled for root rot can help if the roots are already infected.'],
+  about: 'Too much water keeps the roots without air. Leaves turn yellow, then soft, and roots can start to rot.'
+};
+const bar = '<div class="bar"><button class="back" aria-label="Back">&#8249;</button><b>Treatment plan</b></div>';
+const who = (plant, problem, { tag, date, healthy, stack } = {}) => `<div class="who${stack ? ' stack' : ''}"><div class="photo"></div><div><div class="plant">${plant}</div>${healthy ? '' : '<div class="likely">Most likely</div>'}<h1>${problem}</h1>${date ? `<div class="plant">From your scan on ${date}</div>` : ''}${tag ? '<span class="tag">Demo diagnosis</span>' : ''}</div></div>`;
+const SAVED = { date: '7 Dec 2026' };
+const NOTSURE = "We're not sure this is the problem.";
+const unsure = (text) => `<div class="unsure"><b>We're not sure yet</b><span>${text}</span></div>`;
+const group = (title, items) => `<section class="card"><h2>${title}</h2><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul></section>`;
+const chem = (open, notes = EX.chem, notSure = false) => `<section class="chem"><button aria-expanded="${open}"><span><b>Chemical treatment</b><small>Products to handle with care</small></span><i>${open ? 'Hide' : 'Show'}</i></button>
+  <div class="body" ${open ? '' : 'hidden'}>${notSure ? `<p class="notsure">${NOTSURE}</p>` : ''}<div class="safety">Follow the product label. Keep it away from children and pets.</div><ul>${notes.map((i) => `<li>${i}</li>`).join('')}</ul></div></section>`;
+const aboutOf = (text) => `<section class="about"><h2>About this problem</h2><p>${text}</p></section>`;
+const about = aboutOf(EX.about);
+const screen = (inner) => bar + `<div class="scroll">${inner}</div>`;
+const full = group('Natural treatment', EX.natural) + group('Care and prevention', EX.care);
+
+const frames = [
+  ['1. Saved plant, chemical closed', screen(who('Turiya', 'Overwatering', SAVED) + full + chem(false) + about)],
+  ['2. Unsure, chemical opened', screen(who('Species not sure', 'Overwatering') + unsure('These notes are for the most likely problem. A clearer photo may change it.') + full + chem(true, EX.chem, true) + about)],
+  ['3. Unsure, from a scan', screen(who('Monstera deliciosa', 'Overwatering') + unsure('These notes are for the most likely problem. A clearer photo may change it.') + full + chem(false) + about)],
+  ['4. No care notes (demo scan)', screen(who('My plant', 'Sunburn', { tag: true, date: '20 Nov 2026' }) + '<section class="card"><p class="empty">We don\'t have care steps for this one yet.</p></section>')],
+  ['5. Only chemical notes', screen(who('My plant 2', 'Fungal leaf spot', SAVED) + '<section class="card"><p class="empty">We don\'t have natural steps for this one yet.</p></section>' + chem(false, ['A copper-based fungicide can slow the spread.']) + aboutOf('Fungi cause round brown spots. They spread in damp, still air.'))],
+  ['6. Healthy', screen(who('Balcony fern', 'Looks healthy', { healthy: true, date: '7 Dec 2026' }) + '<section class="card healthy"><h2>Nothing to treat</h2><p class="empty">No signs of disease or pests in this photo.</p></section>')],
+  ['7. Could not read the plant', bar + '<div class="center"><h1>Couldn\'t open this plant</h1><button class="primary">Try again</button></div>'],
+  ['8. Unsure and healthy: no green card', screen(who('Balcony fern', 'Looks healthy', { healthy: true, date: '7 Dec 2026' }) + unsure("Looks healthy, but the photo isn't clear enough to be sure."))],
+  ['9. Unsure, no care notes', screen(who('Monstera deliciosa', 'Overwatering') + unsure('A clearer photo may change this answer.') + '<section class="card"><p class="empty">We don\'t have care steps for this one yet.</p></section>')],
+  ['10. 200% text: photo stacks, title capped', `<div class="big" style="display:contents">${screen(who('Turiya', 'Overwatering', { stack: true }) + unsure('These notes are for the most likely problem.'))}</div>`],
+  ['11. My Plants: rows open the plan', `<div class="list"><h3>My Plants</h3>${[['Turiya', 'Saved 7 Dec 2026', 'Nutrient deficiency'], ['My plant 2', 'Living room · Saved 20 Nov 2026', 'Underwatering']]
+      .map(([n, d, c]) => `<button class="row" aria-label="${n}, ${d.replace(' · ', ', ')}, ${c}. Opens treatment plan"><div class="photo"></div><div class="t"><b>${n}</b><small>${d}</small><em>${c}</em></div><span class="chev" aria-hidden="true">&#8250;</span></button>`).join('')}<div class="row" style="cursor:default"><div class="photo"></div><div class="t"><b>Old plant</b><small>No diagnosis: not a button, no arrow</small></div></div></div>`]
+];
+document.getElementById('grid').innerHTML = frames.map(([t, html]) => `<figure><figcaption>${t}</figcaption><div class="phone">${html}</div></figure>`).join('');
+// Frame 2 is shown scrolled to the end, where the chemical group lives.
+const second = document.querySelectorAll('.scroll')[1];
+second.scrollTop = second.scrollHeight;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.chem button');
+  if (!b) return;
+  const open = b.getAttribute('aria-expanded') !== 'true';
+  b.setAttribute('aria-expanded', open);
+  b.querySelector('i').textContent = open ? 'Hide' : 'Show';
+  b.nextElementSibling.hidden = !open;
+});
+</script>
+</body>
+</html>
