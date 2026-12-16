@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import * as fc from 'fast-check';
 import type { ReactNode } from 'react';
 
-import type { Diagnosis, PreparedPhoto } from '@/diagnosis/types';
+import type { Answer, Diagnosis, PreparedPhoto } from '@/diagnosis/types';
 import { CACHE, fakeFs } from '@/testing/fileSystemFake';
 
 import { ScanSessionProvider, useScanSession } from '../session';
@@ -76,8 +76,8 @@ test('a new photo clears the diagnosis, answers and saved flags, even after a sa
     session().setDiagnosis(diagnosis);
     session().answer('watering', 'water_2_3_days');
     session().finish();
-    session().markPhotoStored();
-    session().markPersisted();
+    session().markPhotoStored(session().state.scanId);
+    session().markPersisted(session().state.scanId);
   });
   expect(session().state).toMatchObject({ persisted: true, photoStored: true });
 
@@ -91,6 +91,83 @@ test('a new photo clears the diagnosis, answers and saved flags, even after a sa
     photoStored: false,
   });
 });
+
+// PR #51 review: a save can finish after the user took another photo.
+test('a save that finishes after a retake changes nothing in the new scan', async () => {
+  const { session } = await setup();
+  await act(async () => session().startScan(shot('a')));
+  await act(async () => {
+    session().setDiagnosis(diagnosis);
+    session().finish();
+  });
+  const sent = session().state;
+  await act(async () => session().startScan(shot('b')));
+  await act(async () => {
+    session().setDiagnosis(diagnosis);
+    session().finish();
+  });
+  const before = session().state;
+
+  await act(async () => {
+    session().setRejected(sent, true);
+    session().markPhotoStored(sent.scanId);
+    session().markPersisted(sent.scanId, 'ready');
+  });
+  expect(session().state).toEqual(before);
+});
+
+test('whatever order saves, edits and retakes land in, a verdict stays with its scan and problem', async () => {
+  type Sent = { shown: ReturnType<typeof useScanSession>['state']; no: boolean };
+  const step = fc.oneof(
+    fc.record({ t: fc.constant('edit' as const), v: fc.constantFrom('water_2_3_days', 'water_2_weeks', 'not_sure') }),
+    fc.record({ t: fc.constant('send' as const), no: fc.boolean() }),
+    fc.record({ t: fc.constant('land' as const), pick: fc.nat(5) }),
+    fc.record({ t: fc.constant('retake' as const) }),
+  );
+  let moved = 0;
+  await fc.assert(
+    fc.asyncProperty(fc.array(step, { maxLength: 15 }), async (steps) => {
+      const { session, unmount } = await setup();
+      const open = () =>
+        act(async () => {
+          session().startScan(shot('p'));
+          session().setDiagnosis(diagnosis);
+          session().finish();
+        });
+      await open();
+      const sent: Sent[] = [];
+      let rejected = new Set<string>();
+      for (const s of steps) {
+        if (s.t === 'edit') {
+          await act(async () => {
+            session().answer('watering', s.v as Answer);
+            session().finish();
+          });
+        } else if (s.t === 'send') sent.push({ shown: session().state, no: s.no });
+        else if (s.t === 'retake') {
+          await open();
+          rejected = new Set();
+        } else if (sent.length > 0) {
+          const [{ shown, no }] = sent.splice(s.pick % sent.length, 1);
+          await act(async () => session().setRejected(shown, no));
+          if (shown.scanId === session().state.scanId) {
+            const id = shown.result!.candidates[0].conditionId!;
+            if (id !== session().state.result!.candidates[0].conditionId) moved += 1;
+            if (no) rejected.add(id);
+            else rejected.delete(id);
+          }
+        }
+        for (const list of [session().state.diagnosis!, session().state.result!]) {
+          const marked = list.candidates.filter((c) => c.rejected).map((c) => c.conditionId!);
+          expect(new Set(marked)).toEqual(rejected);
+        }
+      }
+      await unmount();
+    }),
+    { numRuns: 1000 },
+  );
+  expect(moved).toBeGreaterThan(20); // the race this is about was reached
+}, 120_000);
 
 test('finish re-ranks the diagnosis with the answers', async () => {
   const { session } = await setup();
@@ -207,7 +284,7 @@ describe('Kindwise scans', () => {
       finish: (s) => s.finish(),
       markPending: (s) => s.markPending(s.state.scanId),
       markReady: (s) => s.markReady(),
-      markPersisted: (s) => s.markPersisted(),
+      markPersisted: (s) => s.markPersisted(s.state.scanId),
       discard: (s) => s.discard(),
       resumeReady: (s) => s.resume({ scanId: 's9', photo, diagnosis: kw }),
       resumePending: (s) => s.resume({ scanId: 's9', photo, diagnosis: null }),
@@ -237,7 +314,7 @@ describe('Kindwise scans', () => {
     const { session, unmount, onDiscard } = await withDiscard();
     await act(async () => session().markPending(session().state.scanId));
     await act(async () => session().markReady());
-    await act(async () => session().markPersisted());
+    await act(async () => session().markPersisted(session().state.scanId));
     await unmount();
     expect(onDiscard).not.toHaveBeenCalled();
   });

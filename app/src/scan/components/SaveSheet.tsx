@@ -65,8 +65,13 @@ export function SaveSheet({ visible, rooms, onSave, onClose, suggestedName }: Pr
     }
   });
 
+  // Can't be closed mid-save: a failure must be seen, and the save still needs the scan's photo.
   return (
-    <BottomSheet visible={visible} label="Save to My Plants" onClose={onClose}>
+    <BottomSheet
+      visible={visible}
+      label="Save to My Plants"
+      onClose={onClose}
+      dismissible={!save.busy}>
       <View style={styles.header}>
         <Text accessibilityRole="header" style={[type.sheetTitle, styles.title]}>
           Save to My Plants?
@@ -141,7 +146,7 @@ export function SaveSheet({ visible, rooms, onSave, onClose, suggestedName }: Pr
         </Text>
       )}
       <Button label="Save plant" onPress={() => save.run()} busy={save.busy} disabled={!valid} />
-      <TextButton label="Not now" onPress={onClose} />
+      <TextButton label="Not now" onPress={onClose} disabled={save.busy} />
     </BottomSheet>
   );
 }

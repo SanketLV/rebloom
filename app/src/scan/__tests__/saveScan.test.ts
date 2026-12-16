@@ -1,11 +1,11 @@
 import type { Diagnosis } from '@/diagnosis/types';
 import { migrate } from '@/storage/migrations';
-import { listPlants } from '@/storage/plantsRepo';
-import { persistScan } from '@/storage/scansRepo';
+import { getPlantPlan, listPlants } from '@/storage/plantsRepo';
+import { getScan, persistScan } from '@/storage/scansRepo';
 import { CACHE, DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { createTestDb, type TestDb } from '@/testing/sqljs';
 
-import { saveAsPlant, saveFeedback } from '../saveScan';
+import { saveAsPlant, saveFeedback, storeAnswers } from '../saveScan';
 import type { ScanState } from '../session';
 
 jest.mock('@/backend/diagnose', () => ({ confirmDiagnose: jest.fn(async () => {}) }));
@@ -63,6 +63,47 @@ beforeEach(async () => {
   await migrate(db);
   fakeFs.put(tempPhoto, { size: 90_000, width: 800, height: 600 });
   ids = 0;
+});
+
+// PR #52 break-test: the user can go on while a "No" is still being stored.
+describe('while a "No" is still being stored', () => {
+  const no = { verdict: 'no', userGuess: 'something_else' } as const;
+  // The answers now put underwatering on top; the session hasn't heard of the "No" yet.
+  const edited = () => state({ answers: { watering: 'water_2_weeks' }, result: diagnosis });
+  const marked = async () =>
+    (await getScan(db, 'scan-1'))?.diagnosis?.candidates.filter((c) => c.rejected).map((c) => c.conditionId);
+
+  test('answers edited meanwhile are kept, even when that "No" makes the row', async () => {
+    const saving = saveFeedback(db, state(), no, options());
+    await storeAnswers(db, 'scan-1', { watering: 'water_2_weeks' }, null);
+    await saving;
+    expect((await getScan(db, 'scan-1'))?.answers).toEqual({ watering: 'water_2_weeks' });
+  });
+
+  test('a plant saved meanwhile keeps the "No" on its own problem', async () => {
+    const saving = saveFeedback(db, state(), no, options());
+    const { plantId } = await saveAsPlant(db, edited(), { name: 'Fern', room: null }, options());
+    await saving;
+    expect(await getPlantPlan(db, plantId)).toMatchObject({
+      candidate: { conditionId: 'underwatering' },
+      rejected: false,
+    });
+    expect(await marked()).toEqual(['overwatering']);
+  });
+
+  test('a second "No", about another problem, keeps the first', async () => {
+    const first = saveFeedback(db, state(), no, options());
+    await saveFeedback(db, edited(), no, options());
+    await first;
+    expect(await marked()).toEqual(['underwatering', 'overwatering']);
+  });
+
+  test('a "Yes" right after it clears it', async () => {
+    const first = saveFeedback(db, state(), no, options());
+    await saveFeedback(db, state(), { verdict: 'yes', userGuess: null }, options());
+    await first;
+    expect(await marked()).toEqual([]);
+  });
 });
 
 test('saving a plant stores the photo, the plant and its scan', async () => {
@@ -157,6 +198,55 @@ test('feedback, then changed answers, then save: one scan with the new answers a
   expect(rows).toHaveLength(1);
   expect(JSON.parse(rows[0].answers)).toEqual({ watering: 'water_2_weeks' });
   expect(rows[0].plant_id).toBe(plantId);
+});
+
+// PR #53 review: a scan reopened from My Plants while its first save was still running could be saved
+// again. The scan moved to a second plant and the first lost its diagnosis.
+describe('saving one scan as a plant twice', () => {
+  const fern = { name: 'Fern', room: 'Kitchen' };
+  const monty = { name: 'Monty', room: 'Office' };
+
+  test('keeps one plant, with the last name and room and its diagnosis', async () => {
+    const [first, second] = await Promise.all([
+      saveAsPlant(db, state(), fern, options()),
+      saveAsPlant(db, state(), monty, options()),
+    ]);
+    expect(second.plantId).toBe(first.plantId);
+    expect(await listPlants(db)).toEqual([
+      expect.objectContaining({ id: first.plantId, ...monty, createdAt: NOW }),
+    ]);
+    expect(await getPlantPlan(db, first.plantId)).toMatchObject({
+      name: 'Monty',
+      candidate: { conditionId: 'overwatering' },
+    });
+  });
+
+  test('a second save that fails leaves the plant as it was', async () => {
+    const { plantId } = await saveAsPlant(db, state(), fern, options());
+    await db.execAsync(
+      "CREATE TEMP TRIGGER fail_once BEFORE UPDATE ON scans BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+    );
+    await expect(saveAsPlant(db, state(), monty, options())).rejects.toThrow('disk full');
+    expect(await listPlants(db)).toEqual([expect.objectContaining({ id: plantId, ...fern })]);
+    expect(fakeFs.has(storedPhoto)).toBe(true);
+  });
+
+  test('a removed plant is not brought back: the scan gets a new one', async () => {
+    const { plantId } = await saveAsPlant(db, state(), fern, options());
+    await db.runAsync('UPDATE plants SET deleted_at = ? WHERE id = ?', [NOW, plantId]);
+    const again = await saveAsPlant(db, state(), monty, options());
+    expect(again.plantId).not.toBe(plantId);
+    expect(await listPlants(db)).toEqual([expect.objectContaining({ id: again.plantId, ...monty })]);
+  });
+
+  test('another scan still gets its own plant, even with the same name', async () => {
+    const uri = `${CACHE}/scans/scan-2.jpg`;
+    fakeFs.put(uri, { size: 90_000, width: 800, height: 600 });
+    const other = state({ scanId: 'scan-2', photo: { uri, width: 800, height: 600, sizeBytes: 90_000 } });
+    await saveAsPlant(db, state(), fern, options());
+    await saveAsPlant(db, other, fern, options());
+    expect(await listPlants(db)).toHaveLength(2);
+  });
 });
 
 test('a failed feedback save deletes the copy it made', async () => {

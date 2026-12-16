@@ -33,6 +33,25 @@ export async function insertPlant(db: Db, plant: PlantInput, now: string): Promi
   );
 }
 
+// The plant a scan was saved as, unless that plant was removed.
+export async function plantOfScan(db: Db, scanId: string): Promise<string | null> {
+  const row = await db.getFirstAsync<{ id: string }>(
+    `SELECT p.id FROM scans s JOIN plants p ON p.id = s.plant_id
+     WHERE s.id = ? AND s.deleted_at IS NULL AND p.deleted_at IS NULL`,
+    [scanId],
+  );
+  return row?.id ?? null;
+}
+
+export async function updatePlant(db: Db, plant: PlantInput, now: string): Promise<void> {
+  await db.runAsync('UPDATE plants SET name = ?, room = ?, updated_at = ? WHERE id = ?', [
+    plant.name,
+    plant.room,
+    now,
+    plant.id,
+  ]);
+}
+
 type Row = {
   id: string;
   name: string;

@@ -1,6 +1,6 @@
 import { Redirect, Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -73,6 +73,13 @@ export default function ResultScreen() {
     }, []),
   );
 
+  // False once Result is closed (a retake), not while another screen covers it.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+
   // Back closes the scan; answers change only through "Edit answers" (device report, 2026-12-05).
   // A Kindwise scan already has its row, so My Plants keeps it. A demo result has none and would
   // be lost, so ask first.
@@ -125,17 +132,22 @@ export default function ResultScreen() {
 
   // Close the whole scan and land on My Plants; Back there won't reopen it.
   const savePlant = async (plant: { name: string; room: string | null }) => {
-    await saveAsPlant(db, session.state, plant);
-    session.markPhotoStored();
-    session.markPersisted();
-    router.dismissTo('/plants');
+    const saved = session.state;
+    await saveAsPlant(db, saved, plant);
+    session.markPhotoStored(saved.scanId);
+    session.markPersisted(saved.scanId);
+    // The sheet stays open while saving, but a link can still close this screen: then leave the user
+    // where they went.
+    if (mounted.current) router.dismissTo('/plants');
   };
 
   const sendFeedback = async (feedback: Parameters<typeof saveFeedback>[2]) => {
-    await saveFeedback(db, session.state, feedback);
-    session.setRejected(feedback.verdict === 'no');
-    session.markPhotoStored();
-    session.markPersisted('ready');
+    // The answers, or the whole scan, can change while this is being stored.
+    const shown = session.state;
+    await saveFeedback(db, shown, feedback);
+    session.setRejected(shown, feedback.verdict === 'no');
+    session.markPhotoStored(shown.scanId);
+    session.markPersisted(shown.scanId, 'ready');
   };
 
   return (

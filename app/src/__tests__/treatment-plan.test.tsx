@@ -4,8 +4,10 @@ import { renderRouter } from 'expo-router/testing-library';
 import { AccessibilityInfo, BackHandler } from 'react-native';
 
 import type { Diagnosis } from '@/diagnosis/types';
+import * as saveScan from '@/scan/saveScan';
 import * as plantsRepo from '@/storage/plantsRepo';
 import { persistScan, replaceFeedback, type ScanInput } from '@/storage/scansRepo';
+import { DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { mockCamera, mockKvStore, mockSqlite } from '@/testing/nativeMocks';
 
 jest.mock('expo-font', () => ({
@@ -223,6 +225,48 @@ describe('from a scan result', () => {
     expect(screen.getByText(REJECTED)).toBeOnTheScreen();
   });
 
+  // Answers "No" and closes the sheet while the answer is still being stored. Returns what stores it.
+  async function rejectWithoutWaiting() {
+    const realSaveFeedback = saveScan.saveFeedback;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const save = jest.spyOn(saveScan, 'saveFeedback').mockImplementationOnce(async (...args) => {
+      await gate;
+      return realSaveFeedback(...args);
+    });
+    await fireEvent.press(screen.getByRole('button', { name: "Doesn't look right?" }));
+    await fireEvent.press(screen.getByRole('button', { name: 'No' }));
+    await fireEvent.press(screen.getByRole('radio', { name: 'Something else' }));
+    // 'click' is the same tap, but unlike press() it doesn't wait for the save to finish.
+    await fireEvent(screen.getByRole('button', { name: 'Save my answer' }), 'click', {});
+    expect(save).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    return () =>
+      act(async () => {
+        release();
+        await save.mock.results[0].value;
+      });
+  }
+
+  // PR #51 review: the save can finish after the answers changed what is on top.
+  test('"No" marks the problem it was said about, even if the answers change before it is stored', async () => {
+    const view = await reachResult();
+    const store = await rejectWithoutWaiting();
+    await editWatering('Every 2 weeks or less');
+    await store();
+
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByRole('header', { name: 'Underwatering' })).toBeOnTheScreen();
+    expect(screen.queryByText(REJECTED)).toBeNull();
+
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+    await editWatering('Every 2–3 days');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
+    expect(screen.getByText(REJECTED)).toBeOnTheScreen();
+  });
+
   test('a plant saved after the answers moved on does not claim its problem was rejected', async () => {
     const view = await reachResult();
     await giveFeedback('No');
@@ -238,6 +282,104 @@ describe('from a scan result', () => {
       candidate: { conditionId: 'underwatering' },
       rejected: false,
     });
+  });
+
+  // The save sheet can't be closed mid-save, so the tests below leave the result as a link would.
+  async function saveWithoutWaiting() {
+    const realSaveAsPlant = saveScan.saveAsPlant;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const save = jest.spyOn(saveScan, 'saveAsPlant').mockImplementationOnce(async (...args) => {
+      await gate;
+      return realSaveAsPlant(...args);
+    });
+    await fireEvent.press(screen.getByText('Save to My Plants'));
+    await fireEvent.changeText(await screen.findByLabelText('Name'), 'Fern');
+    await fireEvent(screen.getByRole('button', { name: 'Save plant' }), 'click', {});
+    expect(save).toHaveBeenCalledTimes(1);
+    return () =>
+      act(async () => {
+        release();
+        await save.mock.results[0].value;
+      });
+  }
+
+  // PR #53 review: going on mid-save could lose the plant, or leave My Plants out of date.
+  test('nothing on the result can be left while a plant is being saved, then My Plants shows it', async () => {
+    const view = await reachResult();
+    const store = await saveWithoutWaiting();
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled();
+    for (const name of ['Close', 'Back', 'Retake photo', 'Edit answers']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    await androidBack.press();
+    expect(view).toHavePathname('/scan/result');
+
+    await store();
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    expect(await screen.findByText('Fern')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Diagnosis ready/ })).toBeNull();
+  });
+
+  test('a plant save that lands after Retake leaves the camera open', async () => {
+    const view = await reachResult();
+    const store = await saveWithoutWaiting();
+    await act(async () => router.dismissTo('/scan'));
+    await waitFor(() => expect(view).toHavePathname('/scan'));
+    await store();
+    expect(view).toHavePathname('/scan');
+    expect(await mockSqlite.db().getAllAsync('SELECT id FROM plants', [])).toHaveLength(1);
+  });
+
+  test('a plant save that lands while the answers are edited closes the scan', async () => {
+    const view = await reachResult();
+    const store = await saveWithoutWaiting();
+    await act(async () => router.push('/scan/questions'));
+    await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+    await store();
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+  });
+
+  // PR #53 review: the reopened scan stays open when the first save lands, so it can be saved again.
+  test('a scan reopened while it is being saved, then saved again, stays one plant', async () => {
+    const view = await renderRouter('./src/app', { initialUrl: '/plants' });
+    await screen.findByRole('header', { name: 'No plants yet' });
+    const db = mockSqlite.db();
+    await persistScan(
+      db,
+      {
+        id: 's1',
+        plantId: null,
+        photoPath: 'photos/s1.jpg',
+        diagnoserId: 'kindwise-v1',
+        modelResult: KINDWISE.candidates,
+        finalResult: KINDWISE.candidates,
+        answers: { watering: 'water_2_3_days' },
+        treatment: TREATMENT,
+      },
+      NOW,
+    );
+    fakeFs.put(`${DOCUMENT}/photos/s1.jpg`, { size: 90_000, width: 800, height: 600 });
+    const open = async () => {
+      await act(async () => router.push({ pathname: '/scan/resume', params: { id: 's1' } }));
+      await screen.findByText('Most likely');
+    };
+
+    await open();
+    const store = await saveWithoutWaiting();
+    await act(async () => router.dismissTo('/plants'));
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    await open();
+    await store();
+
+    await fireEvent.press(screen.getByText('Save to My Plants'));
+    await fireEvent.changeText(await screen.findByLabelText('Name'), 'Monty');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+
+    const plants = await plantsRepo.listPlants(db);
+    expect(plants.map((p) => p.name)).toEqual(['Monty']);
+    expect(await plantsRepo.getPlantPlan(db, plants[0].id)).not.toBeNull();
   });
 
   test('a double tap on Back stops at the result', async () => {

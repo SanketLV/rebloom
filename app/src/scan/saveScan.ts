@@ -2,18 +2,20 @@ import { randomUUID } from 'expo-crypto';
 
 import { confirmDiagnose } from '@/backend/diagnose';
 import { ensureScanSession } from '@/backend/session';
-import { markVerdict } from '@/diagnosis/rejection';
-import type { Diagnosis, PreparedPhoto } from '@/diagnosis/types';
+import { copyVerdicts, markVerdict } from '@/diagnosis/rejection';
+import type { Answers, Diagnosis, PreparedPhoto, QuestionAnswer } from '@/diagnosis/types';
 import { deleteStoredPhoto, persistPhoto } from '@/photos/photos';
 import { validateName, validateRoom } from '@/plants/validation';
 import type { Db } from '@/storage/db';
-import { insertPlant } from '@/storage/plantsRepo';
+import { insertPlant, plantOfScan, updatePlant } from '@/storage/plantsRepo';
 import {
   discardScan,
+  getScan,
   insertPendingScan,
   markReady,
   persistScan,
   replaceFeedback,
+  saveAnswers,
   type ScanInput,
   type UserGuess,
   type Verdict,
@@ -38,11 +40,13 @@ function serializeSave<T>(op: () => Promise<T>): Promise<T> {
 }
 
 // Checked before anything is copied or written.
-function assertSavable(state: ScanState): asserts state is ScanState & {
+type SavableState = ScanState & {
   photo: NonNullable<ScanState['photo']>;
   diagnosis: NonNullable<ScanState['diagnosis']>;
   result: NonNullable<ScanState['result']>;
-} {
+};
+
+function assertSavable(state: ScanState): asserts state is SavableState {
   if (!state.photo) throw new Error('Scan has no photo to save');
   if (!state.diagnosis || !state.result) throw new Error('Scan has no diagnosis to save');
 }
@@ -61,6 +65,18 @@ function scanInput(state: ScanState, photoPath: string, plantId: string | null):
     treatment: state.diagnosis.treatment,
     kindwiseQuestion: state.diagnosis.question,
     questionAnswer: state.questionAnswer ?? null,
+  };
+}
+
+// `state` was taken when the user tapped; a verdict saved since is only in the database. Call it in
+// the save queue, or that verdict would be overwritten.
+async function withStoredVerdicts(db: Db, state: SavableState): Promise<SavableState> {
+  const stored = (await getScan(db, state.scanId))?.diagnosis;
+  if (!stored) return state;
+  return {
+    ...state,
+    diagnosis: copyVerdicts(state.diagnosis, stored),
+    result: copyVerdicts(state.result, stored),
   };
 }
 
@@ -94,6 +110,7 @@ async function withStoredPhoto(
   }
 }
 
+// One plant per scan: saving it again (reopened while the first save was running) renames that plant.
 export async function saveAsPlant(
   db: Db,
   state: ScanState,
@@ -108,11 +125,14 @@ export async function saveAsPlant(
   assertSavable(state);
 
   return serializeSave(async () => {
-    const plantId = newId();
+    const existing = await plantOfScan(db, state.scanId);
+    const plantId = existing ?? newId();
     const at = now();
-    await withStoredPhoto(db, state, async (photoPath) => {
-      await insertPlant(db, { id: plantId, name: name.value, room: room?.value ?? null }, at);
-      await persistScan(db, scanInput(state, photoPath, plantId), at);
+    const current = await withStoredVerdicts(db, state);
+    await withStoredPhoto(db, current, async (photoPath) => {
+      const plant = { id: plantId, name: name.value, room: room?.value ?? null };
+      await (existing ? updatePlant : insertPlant)(db, plant, at);
+      await persistScan(db, scanInput(current, photoPath, plantId), at);
     });
     return { plantId, photoStored: true, persisted: true };
   });
@@ -127,12 +147,13 @@ export async function saveFeedback(
   assertSavable(state);
   return serializeSave(async () => {
     const at = now();
-    await withStoredPhoto(db, state, async (photoPath) => {
+    const current = await withStoredVerdicts(db, state);
+    await withStoredPhoto(db, current, async (photoPath) => {
       const no = feedback.verdict === 'no';
       const marked = {
-        ...state,
-        diagnosis: markVerdict(state.diagnosis, state.result, no),
-        result: markVerdict(state.result, state.result, no),
+        ...current,
+        diagnosis: markVerdict(current.diagnosis, current.result, no),
+        result: markVerdict(current.result, current.result, no),
       };
       await persistScan(db, scanInput(marked, photoPath, null), at);
       await replaceFeedback(
@@ -148,6 +169,18 @@ export async function saveFeedback(
     });
     return { photoStored: true, persisted: true };
   });
+}
+
+// Stores the answers of a result nobody saved as a plant yet; does nothing without a row. Queued, so
+// a save that began before the edit can't put the older answers back.
+export function storeAnswers(
+  db: Db,
+  scanId: string,
+  answers: Answers,
+  questionAnswer: QuestionAnswer | null,
+  { now = isoNow }: Options = {},
+): Promise<void> {
+  return serializeSave(() => saveAnswers(db, scanId, answers, questionAnswer, now()));
 }
 
 // ---- Kindwise scans (plan D5): the row and photo exist before the photo is sent ----
