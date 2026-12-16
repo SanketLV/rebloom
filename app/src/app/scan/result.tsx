@@ -125,17 +125,20 @@ export default function ResultScreen() {
 
   // Close the whole scan and land on My Plants; Back there won't reopen it.
   const savePlant = async (plant: { name: string; room: string | null }) => {
-    await saveAsPlant(db, session.state, plant);
-    session.markPhotoStored();
-    session.markPersisted();
+    const saved = session.state;
+    await saveAsPlant(db, saved, plant);
+    session.markPhotoStored(saved.scanId);
+    session.markPersisted(saved.scanId);
     router.dismissTo('/plants');
   };
 
   const sendFeedback = async (feedback: Parameters<typeof saveFeedback>[2]) => {
-    await saveFeedback(db, session.state, feedback);
-    session.setRejected(feedback.verdict === 'no');
-    session.markPhotoStored();
-    session.markPersisted('ready');
+    // The answers, or the whole scan, can change while this is being stored.
+    const shown = session.state;
+    await saveFeedback(db, shown, feedback);
+    session.setRejected(shown, feedback.verdict === 'no');
+    session.markPhotoStored(shown.scanId);
+    session.markPersisted(shown.scanId, 'ready');
   };
 
   return (

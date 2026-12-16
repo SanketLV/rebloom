@@ -50,12 +50,15 @@ export type ScanSession = {
   finish(): void;
   // Puts earlier answers back (an edit the user backed out of).
   restoreAnswers(answers: Answers, questionAnswer?: QuestionAnswer): void;
-  markPhotoStored(): void;
+  // What a finished save changed. These, and markPending, are only for the scan that was saved: a
+  // late call for a scan the user already replaced changes nothing.
+  markPhotoStored(scanId: string): void;
   // 'ready': the scan is stored but is not a plant yet (feedback).
-  markPersisted(stage?: 'ready' | 'done'): void;
-  setRejected(rejected: boolean): void;
-  // The stored photo and pending row exist (written before the photo is sent). Only for `scanId`:
-  // a late call for a scan the user already replaced changes nothing.
+  markPersisted(scanId: string, stage?: 'ready' | 'done'): void;
+  // `shown`: the state the user answered about. Its top problem gets the verdict, even if the
+  // answers have moved another one to the top since.
+  setRejected(shown: ScanState, rejected: boolean): void;
+  // The stored photo and pending row exist (written before the photo is sent).
   markPending(scanId: string): void;
   markReady(): void;
   // Drops this scan's row now (e.g. not a plant).
@@ -171,23 +174,25 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
     restoreAnswers(answers, questionAnswer) {
       update((current) => ({ ...current, answers, questionAnswer }));
     },
-    markPhotoStored() {
-      update((current) => ({ ...current, photoStored: true }));
+    markPhotoStored(scanId) {
+      update((current) => (current.scanId === scanId ? { ...current, photoStored: true } : current));
     },
-    setRejected(rejected) {
+    setRejected(shown, rejected) {
       update((current) => {
         const { diagnosis, result } = current;
-        if (!diagnosis || !result) return { ...current, rejected };
+        if (current.scanId !== shown.scanId || !shown.result || !diagnosis || !result) return current;
         return {
           ...current,
           rejected,
-          diagnosis: markVerdict(diagnosis, result, rejected),
-          result: markVerdict(result, result, rejected),
+          diagnosis: markVerdict(diagnosis, shown.result, rejected),
+          result: markVerdict(result, shown.result, rejected),
         };
       });
     },
-    markPersisted(stage = 'done') {
-      update((current) => ({ ...current, persisted: true, stage }));
+    markPersisted(scanId, stage = 'done') {
+      update((current) =>
+        current.scanId === scanId ? { ...current, persisted: true, stage } : current,
+      );
     },
     markPending(scanId) {
       update((current) =>

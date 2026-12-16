@@ -4,6 +4,7 @@ import { renderRouter } from 'expo-router/testing-library';
 import { AccessibilityInfo, BackHandler } from 'react-native';
 
 import type { Diagnosis } from '@/diagnosis/types';
+import * as saveScan from '@/scan/saveScan';
 import * as plantsRepo from '@/storage/plantsRepo';
 import { persistScan, replaceFeedback, type ScanInput } from '@/storage/scansRepo';
 import { mockCamera, mockKvStore, mockSqlite } from '@/testing/nativeMocks';
@@ -211,6 +212,48 @@ describe('from a scan result', () => {
     const view = await reachResult();
     await giveFeedback('No');
     await editWatering('Every 2 weeks or less');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByRole('header', { name: 'Underwatering' })).toBeOnTheScreen();
+    expect(screen.queryByText(REJECTED)).toBeNull();
+
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+    await editWatering('Every 2–3 days');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
+    expect(screen.getByText(REJECTED)).toBeOnTheScreen();
+  });
+
+  // Answers "No" and closes the sheet while the answer is still being stored. Returns what stores it.
+  async function rejectWithoutWaiting() {
+    const realSaveFeedback = saveScan.saveFeedback;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const save = jest.spyOn(saveScan, 'saveFeedback').mockImplementationOnce(async (...args) => {
+      await gate;
+      return realSaveFeedback(...args);
+    });
+    await fireEvent.press(screen.getByRole('button', { name: "Doesn't look right?" }));
+    await fireEvent.press(screen.getByRole('button', { name: 'No' }));
+    await fireEvent.press(screen.getByRole('radio', { name: 'Something else' }));
+    // 'click' is the same tap, but unlike press() it doesn't wait for the save to finish.
+    await fireEvent(screen.getByRole('button', { name: 'Save my answer' }), 'click', {});
+    expect(save).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    return () =>
+      act(async () => {
+        release();
+        await save.mock.results[0].value;
+      });
+  }
+
+  // PR #51 review: the save can finish after the answers changed what is on top.
+  test('"No" marks the problem it was said about, even if the answers change before it is stored', async () => {
+    const view = await reachResult();
+    const store = await rejectWithoutWaiting();
+    await editWatering('Every 2 weeks or less');
+    await store();
+
     await openPlan(view, 'See treatment plan');
     expect(screen.getByRole('header', { name: 'Underwatering' })).toBeOnTheScreen();
     expect(screen.queryByText(REJECTED)).toBeNull();
