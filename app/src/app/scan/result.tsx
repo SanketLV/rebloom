@@ -1,6 +1,6 @@
 import { Redirect, Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -73,6 +73,13 @@ export default function ResultScreen() {
     }, []),
   );
 
+  // False once Result is closed (a retake), not while another screen covers it.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+
   // Back closes the scan; answers change only through "Edit answers" (device report, 2026-12-05).
   // A Kindwise scan already has its row, so My Plants keeps it. A demo result has none and would
   // be lost, so ask first.
@@ -129,7 +136,9 @@ export default function ResultScreen() {
     await saveAsPlant(db, saved, plant);
     session.markPhotoStored(saved.scanId);
     session.markPersisted(saved.scanId);
-    router.dismissTo('/plants');
+    // "Not now" and Retake may have come first: leave the user in the new scan. While this scan is
+    // still open it closes, even from Edit answers, or it could be saved as a second plant.
+    if (mounted.current) router.dismissTo('/plants');
   };
 
   const sendFeedback = async (feedback: Parameters<typeof saveFeedback>[2]) => {

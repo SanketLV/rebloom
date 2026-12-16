@@ -283,6 +283,47 @@ describe('from a scan result', () => {
     });
   });
 
+  // PR #52 break-test: "Not now" closes the sheet while the plant is still being saved.
+  async function saveWithoutWaiting() {
+    const realSaveAsPlant = saveScan.saveAsPlant;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const save = jest.spyOn(saveScan, 'saveAsPlant').mockImplementationOnce(async (...args) => {
+      await gate;
+      return realSaveAsPlant(...args);
+    });
+    await fireEvent.press(screen.getByText('Save to My Plants'));
+    await fireEvent.changeText(await screen.findByLabelText('Name'), 'Fern');
+    await fireEvent(screen.getByRole('button', { name: 'Save plant' }), 'click', {});
+    expect(save).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
+    return () =>
+      act(async () => {
+        release();
+        await save.mock.results[0].value;
+      });
+  }
+
+  test('a plant save that lands after Retake leaves the camera open', async () => {
+    const view = await reachResult();
+    const store = await saveWithoutWaiting();
+    await fireEvent.press(screen.getByRole('button', { name: 'Retake photo' }));
+    await waitFor(() => expect(view).toHavePathname('/scan'));
+    await store();
+    expect(view).toHavePathname('/scan');
+    expect(await mockSqlite.db().getAllAsync('SELECT id FROM plants', [])).toHaveLength(1);
+  });
+
+  // Left open, the same scan could be saved as a second plant.
+  test('a plant save that lands while the answers are edited closes the scan', async () => {
+    const view = await reachResult();
+    const store = await saveWithoutWaiting();
+    await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
+    await waitFor(() => expect(view).toHavePathname('/scan/questions'));
+    await store();
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+  });
+
   test('a double tap on Back stops at the result', async () => {
     const view = await reachResult();
     await openPlan(view, 'See treatment plan');

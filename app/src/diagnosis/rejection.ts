@@ -16,6 +16,19 @@ export function markVerdict(list: Diagnosis, shown: Diagnosis, no: boolean): Dia
   };
 }
 
+// Gives each problem in `list` the verdict it has in `stored`. A stored list that can't be read is
+// empty and says nothing.
+export function copyVerdicts(list: Diagnosis, stored: Diagnosis): Diagnosis {
+  if (stored.candidates.length === 0) return list;
+  const rejected = new Set(stored.candidates.filter((c) => c.rejected).map(problem));
+  return {
+    ...list,
+    candidates: list.candidates.map(({ rejected: _, ...c }) =>
+      rejected.has(problem(c)) ? { ...c, rejected: true } : c,
+    ),
+  };
+}
+
 // Whether the top problem is one the user rejected. `saidNo`: the live feedback is "No". A "No"
 // stored before problems were marked counts for whatever is on top.
 export function isRejected(candidates: Candidate[], saidNo: boolean): boolean {
