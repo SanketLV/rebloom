@@ -284,7 +284,7 @@ describe('from a scan result', () => {
     });
   });
 
-  // PR #52 break-test: "Not now" closes the sheet while the plant is still being saved.
+  // The save sheet can't be closed mid-save, so the tests below leave the result as a link would.
   async function saveWithoutWaiting() {
     const realSaveAsPlant = saveScan.saveAsPlant;
     let release = () => {};
@@ -297,7 +297,6 @@ describe('from a scan result', () => {
     await fireEvent.changeText(await screen.findByLabelText('Name'), 'Fern');
     await fireEvent(screen.getByRole('button', { name: 'Save plant' }), 'click', {});
     expect(save).toHaveBeenCalledTimes(1);
-    await fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
     return () =>
       act(async () => {
         release();
@@ -305,21 +304,37 @@ describe('from a scan result', () => {
       });
   }
 
+  // PR #53 review: going on mid-save could lose the plant, or leave My Plants out of date.
+  test('nothing on the result can be left while a plant is being saved, then My Plants shows it', async () => {
+    const view = await reachResult();
+    const store = await saveWithoutWaiting();
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled();
+    for (const name of ['Close', 'Back', 'Retake photo', 'Edit answers']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    await androidBack.press();
+    expect(view).toHavePathname('/scan/result');
+
+    await store();
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    expect(await screen.findByText('Fern')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Diagnosis ready/ })).toBeNull();
+  });
+
   test('a plant save that lands after Retake leaves the camera open', async () => {
     const view = await reachResult();
     const store = await saveWithoutWaiting();
-    await fireEvent.press(screen.getByRole('button', { name: 'Retake photo' }));
+    await act(async () => router.dismissTo('/scan'));
     await waitFor(() => expect(view).toHavePathname('/scan'));
     await store();
     expect(view).toHavePathname('/scan');
     expect(await mockSqlite.db().getAllAsync('SELECT id FROM plants', [])).toHaveLength(1);
   });
 
-  // Left open, the same scan could be saved as a second plant.
   test('a plant save that lands while the answers are edited closes the scan', async () => {
     const view = await reachResult();
     const store = await saveWithoutWaiting();
-    await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
+    await act(async () => router.push('/scan/questions'));
     await waitFor(() => expect(view).toHavePathname('/scan/questions'));
     await store();
     await waitFor(() => expect(view).toHavePathname('/plants'));
@@ -352,7 +367,7 @@ describe('from a scan result', () => {
 
     await open();
     const store = await saveWithoutWaiting();
-    await back();
+    await act(async () => router.dismissTo('/plants'));
     await waitFor(() => expect(view).toHavePathname('/plants'));
     await open();
     await store();

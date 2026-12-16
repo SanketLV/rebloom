@@ -136,8 +136,8 @@ export default function ResultScreen() {
     await saveAsPlant(db, saved, plant);
     session.markPhotoStored(saved.scanId);
     session.markPersisted(saved.scanId);
-    // "Not now" and Retake may have come first: leave the user in the new scan. While this scan is
-    // still open it closes, even from Edit answers, or it could be saved as a second plant.
+    // The sheet stays open while saving, but a link can still close this screen: then leave the user
+    // where they went.
     if (mounted.current) router.dismissTo('/plants');
   };
 
