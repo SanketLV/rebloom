@@ -7,6 +7,7 @@ import type { Diagnosis } from '@/diagnosis/types';
 import * as saveScan from '@/scan/saveScan';
 import * as plantsRepo from '@/storage/plantsRepo';
 import { persistScan, replaceFeedback, type ScanInput } from '@/storage/scansRepo';
+import { DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { mockCamera, mockKvStore, mockSqlite } from '@/testing/nativeMocks';
 
 jest.mock('expo-font', () => ({
@@ -322,6 +323,48 @@ describe('from a scan result', () => {
     await waitFor(() => expect(view).toHavePathname('/scan/questions'));
     await store();
     await waitFor(() => expect(view).toHavePathname('/plants'));
+  });
+
+  // PR #53 review: the reopened scan stays open when the first save lands, so it can be saved again.
+  test('a scan reopened while it is being saved, then saved again, stays one plant', async () => {
+    const view = await renderRouter('./src/app', { initialUrl: '/plants' });
+    await screen.findByRole('header', { name: 'No plants yet' });
+    const db = mockSqlite.db();
+    await persistScan(
+      db,
+      {
+        id: 's1',
+        plantId: null,
+        photoPath: 'photos/s1.jpg',
+        diagnoserId: 'kindwise-v1',
+        modelResult: KINDWISE.candidates,
+        finalResult: KINDWISE.candidates,
+        answers: { watering: 'water_2_3_days' },
+        treatment: TREATMENT,
+      },
+      NOW,
+    );
+    fakeFs.put(`${DOCUMENT}/photos/s1.jpg`, { size: 90_000, width: 800, height: 600 });
+    const open = async () => {
+      await act(async () => router.push({ pathname: '/scan/resume', params: { id: 's1' } }));
+      await screen.findByText('Most likely');
+    };
+
+    await open();
+    const store = await saveWithoutWaiting();
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    await open();
+    await store();
+
+    await fireEvent.press(screen.getByText('Save to My Plants'));
+    await fireEvent.changeText(await screen.findByLabelText('Name'), 'Monty');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+
+    const plants = await plantsRepo.listPlants(db);
+    expect(plants.map((p) => p.name)).toEqual(['Monty']);
+    expect(await plantsRepo.getPlantPlan(db, plants[0].id)).not.toBeNull();
   });
 
   test('a double tap on Back stops at the result', async () => {

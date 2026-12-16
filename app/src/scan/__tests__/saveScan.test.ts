@@ -200,6 +200,55 @@ test('feedback, then changed answers, then save: one scan with the new answers a
   expect(rows[0].plant_id).toBe(plantId);
 });
 
+// PR #53 review: a scan reopened from My Plants while its first save was still running could be saved
+// again. The scan moved to a second plant and the first lost its diagnosis.
+describe('saving one scan as a plant twice', () => {
+  const fern = { name: 'Fern', room: 'Kitchen' };
+  const monty = { name: 'Monty', room: 'Office' };
+
+  test('keeps one plant, with the last name and room and its diagnosis', async () => {
+    const [first, second] = await Promise.all([
+      saveAsPlant(db, state(), fern, options()),
+      saveAsPlant(db, state(), monty, options()),
+    ]);
+    expect(second.plantId).toBe(first.plantId);
+    expect(await listPlants(db)).toEqual([
+      expect.objectContaining({ id: first.plantId, ...monty, createdAt: NOW }),
+    ]);
+    expect(await getPlantPlan(db, first.plantId)).toMatchObject({
+      name: 'Monty',
+      candidate: { conditionId: 'overwatering' },
+    });
+  });
+
+  test('a second save that fails leaves the plant as it was', async () => {
+    const { plantId } = await saveAsPlant(db, state(), fern, options());
+    await db.execAsync(
+      "CREATE TEMP TRIGGER fail_once BEFORE UPDATE ON scans BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+    );
+    await expect(saveAsPlant(db, state(), monty, options())).rejects.toThrow('disk full');
+    expect(await listPlants(db)).toEqual([expect.objectContaining({ id: plantId, ...fern })]);
+    expect(fakeFs.has(storedPhoto)).toBe(true);
+  });
+
+  test('a removed plant is not brought back: the scan gets a new one', async () => {
+    const { plantId } = await saveAsPlant(db, state(), fern, options());
+    await db.runAsync('UPDATE plants SET deleted_at = ? WHERE id = ?', [NOW, plantId]);
+    const again = await saveAsPlant(db, state(), monty, options());
+    expect(again.plantId).not.toBe(plantId);
+    expect(await listPlants(db)).toEqual([expect.objectContaining({ id: again.plantId, ...monty })]);
+  });
+
+  test('another scan still gets its own plant, even with the same name', async () => {
+    const uri = `${CACHE}/scans/scan-2.jpg`;
+    fakeFs.put(uri, { size: 90_000, width: 800, height: 600 });
+    const other = state({ scanId: 'scan-2', photo: { uri, width: 800, height: 600, sizeBytes: 90_000 } });
+    await saveAsPlant(db, state(), fern, options());
+    await saveAsPlant(db, other, fern, options());
+    expect(await listPlants(db)).toHaveLength(2);
+  });
+});
+
 test('a failed feedback save deletes the copy it made', async () => {
   await failNextInsertInto(db, 'scan_feedback');
   await expect(

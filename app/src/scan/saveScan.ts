@@ -7,7 +7,7 @@ import type { Answers, Diagnosis, PreparedPhoto, QuestionAnswer } from '@/diagno
 import { deleteStoredPhoto, persistPhoto } from '@/photos/photos';
 import { validateName, validateRoom } from '@/plants/validation';
 import type { Db } from '@/storage/db';
-import { insertPlant } from '@/storage/plantsRepo';
+import { insertPlant, plantOfScan, updatePlant } from '@/storage/plantsRepo';
 import {
   discardScan,
   getScan,
@@ -110,6 +110,7 @@ async function withStoredPhoto(
   }
 }
 
+// One plant per scan: saving it again (reopened while the first save was running) renames that plant.
 export async function saveAsPlant(
   db: Db,
   state: ScanState,
@@ -124,11 +125,13 @@ export async function saveAsPlant(
   assertSavable(state);
 
   return serializeSave(async () => {
-    const plantId = newId();
+    const existing = await plantOfScan(db, state.scanId);
+    const plantId = existing ?? newId();
     const at = now();
     const current = await withStoredVerdicts(db, state);
     await withStoredPhoto(db, current, async (photoPath) => {
-      await insertPlant(db, { id: plantId, name: name.value, room: room?.value ?? null }, at);
+      const plant = { id: plantId, name: name.value, room: room?.value ?? null };
+      await (existing ? updatePlant : insertPlant)(db, plant, at);
       await persistScan(db, scanInput(current, photoPath, plantId), at);
     });
     return { plantId, photoStored: true, persisted: true };
