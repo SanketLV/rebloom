@@ -105,6 +105,25 @@ test('a failed save says so and keeps the sheet open', async () => {
   expect(onClose).not.toHaveBeenCalled();
 });
 
+// PR #53 review: closed mid-save, a failure had nowhere to show and My Plants missed the new plant.
+test('stays open while saving, so a failure is seen, and can be closed after it', async () => {
+  let fail = () => {};
+  const onSave = jest.fn(() => new Promise<void>((_, reject) => (fail = () => reject(new Error()))));
+  const { view, onClose } = renderSheet({ onSave });
+  await view;
+  await fireEvent(saveButton(), 'click', {});
+
+  expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
+  expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await act(async () => fail());
+  expect(screen.getByRole('alert')).toHaveTextContent("Couldn't save the plant. Try again.");
+  await fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
 test('"Not now" closes the sheet', async () => {
   const { view, onClose } = renderSheet();
   await view;
