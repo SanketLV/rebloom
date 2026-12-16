@@ -576,17 +576,21 @@ async function timed(pending: Promise<Result<SessionUser>>): Promise<Result<Sess
   }
 }
 
-let ensuring: Promise<Result<SessionUser>> | null = null;
-// signInSequence as of the shared attempt's latest sign-in. Once anything newer starts (the user's
-// sign-in, a sign-out), that attempt is overtaken and a new scan doesn't wait on it.
-let ensuringAt = 0;
+// `at`: signInSequence as of this attempt's own latest sign-in. Once anything newer starts (the
+// user's sign-in, a sign-out, another attempt's), it is overtaken and a new scan doesn't wait on it.
+type ScanAttempt = { run: Promise<Result<SessionUser>>; at: number };
+let ensuring: ScanAttempt | null = null;
 
 // A scan's own sign-in (restore or anonymous sign-up). A retry waits for the one in flight: on a
 // network slower than the limit, a new one each time would mean none ever lands. Each kind has its
 // own key: an attempt that wants a sign-up must not be handed another attempt's restore.
-function scanSignIn(kind: 'restore' | 'sign-up', start: () => Promise<AuthResult>) {
+function scanSignIn(
+  attempt: ScanAttempt,
+  kind: 'restore' | 'sign-up',
+  start: () => Promise<AuthResult>,
+) {
   const run = joinSignIn(`scan ${kind}`, () => commitSignIn(start()));
-  ensuringAt = signInSequence;
+  attempt.at = signInSequence;
   return timed(run);
 }
 
@@ -617,9 +621,9 @@ async function accountForScan(): Promise<Result<SessionUser | null>> {
  * next scan starts its own, which can leave an unused anonymous account on the server.
  */
 export function ensureScanSession(): Promise<Result<SessionUser>> {
-  if (ensuring && ensuringAt === signInSequence) return ensuring;
-  ensuringAt = signInSequence;
-  const attempt: Promise<Result<SessionUser>> = (async () => {
+  if (ensuring && ensuring.at === signInSequence) return ensuring.run;
+  const attempt = { at: signInSequence } as ScanAttempt;
+  attempt.run = (async () => {
     const supabase = client();
     if (!supabase) return { ok: false, error: 'not_configured' } as const;
     const current = await accountForScan();
@@ -627,7 +631,7 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
 
     const stash = readStash();
     if (stash) {
-      const restored = await scanSignIn('restore', () => supabase.auth.setSession(stash));
+      const restored = await scanSignIn(attempt, 'restore', () => supabase.auth.setSession(stash));
       if (restored.ok) {
         dropStash();
         return restored;
@@ -638,12 +642,12 @@ export function ensureScanSession(): Promise<Result<SessionUser>> {
       const now = await accountForScan();
       if (!now.ok || now.value) return now as Result<SessionUser>;
     }
-    return scanSignIn('sign-up', () => supabase.auth.signInAnonymously());
+    return scanSignIn(attempt, 'sign-up', () => supabase.auth.signInAnonymously());
   })().finally(() => {
     if (ensuring === attempt) ensuring = null;
   });
   ensuring = attempt;
-  return attempt;
+  return attempt.run;
 }
 
 /** Tests only. */

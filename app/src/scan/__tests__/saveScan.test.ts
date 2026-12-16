@@ -1,11 +1,11 @@
 import type { Diagnosis } from '@/diagnosis/types';
 import { migrate } from '@/storage/migrations';
-import { listPlants } from '@/storage/plantsRepo';
-import { persistScan } from '@/storage/scansRepo';
+import { getPlantPlan, listPlants } from '@/storage/plantsRepo';
+import { getScan, persistScan } from '@/storage/scansRepo';
 import { CACHE, DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { createTestDb, type TestDb } from '@/testing/sqljs';
 
-import { saveAsPlant, saveFeedback } from '../saveScan';
+import { saveAsPlant, saveFeedback, storeAnswers } from '../saveScan';
 import type { ScanState } from '../session';
 
 jest.mock('@/backend/diagnose', () => ({ confirmDiagnose: jest.fn(async () => {}) }));
@@ -63,6 +63,47 @@ beforeEach(async () => {
   await migrate(db);
   fakeFs.put(tempPhoto, { size: 90_000, width: 800, height: 600 });
   ids = 0;
+});
+
+// PR #52 break-test: the user can go on while a "No" is still being stored.
+describe('while a "No" is still being stored', () => {
+  const no = { verdict: 'no', userGuess: 'something_else' } as const;
+  // The answers now put underwatering on top; the session hasn't heard of the "No" yet.
+  const edited = () => state({ answers: { watering: 'water_2_weeks' }, result: diagnosis });
+  const marked = async () =>
+    (await getScan(db, 'scan-1'))?.diagnosis?.candidates.filter((c) => c.rejected).map((c) => c.conditionId);
+
+  test('answers edited meanwhile are kept, even when that "No" makes the row', async () => {
+    const saving = saveFeedback(db, state(), no, options());
+    await storeAnswers(db, 'scan-1', { watering: 'water_2_weeks' }, null);
+    await saving;
+    expect((await getScan(db, 'scan-1'))?.answers).toEqual({ watering: 'water_2_weeks' });
+  });
+
+  test('a plant saved meanwhile keeps the "No" on its own problem', async () => {
+    const saving = saveFeedback(db, state(), no, options());
+    const { plantId } = await saveAsPlant(db, edited(), { name: 'Fern', room: null }, options());
+    await saving;
+    expect(await getPlantPlan(db, plantId)).toMatchObject({
+      candidate: { conditionId: 'underwatering' },
+      rejected: false,
+    });
+    expect(await marked()).toEqual(['overwatering']);
+  });
+
+  test('a second "No", about another problem, keeps the first', async () => {
+    const first = saveFeedback(db, state(), no, options());
+    await saveFeedback(db, edited(), no, options());
+    await first;
+    expect(await marked()).toEqual(['underwatering', 'overwatering']);
+  });
+
+  test('a "Yes" right after it clears it', async () => {
+    const first = saveFeedback(db, state(), no, options());
+    await saveFeedback(db, state(), { verdict: 'yes', userGuess: null }, options());
+    await first;
+    expect(await marked()).toEqual([]);
+  });
 });
 
 test('saving a plant stores the photo, the plant and its scan', async () => {

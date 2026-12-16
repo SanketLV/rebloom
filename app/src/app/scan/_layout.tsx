@@ -3,9 +3,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect } from 'react';
 
 import { sweepTempPhotos } from '@/photos/photos';
-import { removeUnfinishedScan } from '@/scan/saveScan';
+import { removeUnfinishedScan, storeAnswers } from '@/scan/saveScan';
 import { ScanSessionProvider } from '@/scan/session';
-import { saveAnswers } from '@/storage/scansRepo';
 
 // The scan flow: camera → analyzing → questions → result, inside the
 // full-screen modal. The session lives exactly as long as this layout.
@@ -24,7 +23,7 @@ export default function ScanLayout() {
       onDiscard={(scanId) => void removeUnfinishedScan(db, scanId).catch(() => {})}
       // Best effort: if it fails, reopening the scan asks the questions again.
       onAnswered={(scanId, answers, questionAnswer) =>
-        void saveAnswers(db, scanId, answers, questionAnswer, new Date().toISOString()).catch(() => {})
+        void storeAnswers(db, scanId, answers, questionAnswer).catch(() => {})
       }>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />

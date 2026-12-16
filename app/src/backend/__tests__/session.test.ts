@@ -990,6 +990,31 @@ describe('late sign-ins (real client)', () => {
     expect(await older).toMatchObject({ ok: true, value: { isAnonymous: true } });
     expect(await newer).toMatchObject({ ok: true, value: { isAnonymous: true } });  });
 
+  // PR #51 review: the older attempt's sign-up must not make the newer, overtaken attempt shareable again.
+  test('a third scan does not join a restore that an older scan\'s sign-up has overtaken', async () => {
+    await stashAnonymous(3600);
+    const firstRestore = server.holdNext('user', { mode: 'rejected' });
+    const older = ensureScanSession();
+    await until(firstRestore.arrived);
+    server.holdNext('verify', { mode: 'rejected' }).release();
+    expect((await signInByEmail()).ok).toBe(false);
+    const secondRestore = server.holdNext('user');
+    const newer = ensureScanSession();
+    await until(secondRestore.arrived);
+
+    const signup = server.holdNext('signup');
+    firstRestore.release();
+    await until(signup.arrived);
+    const third = ensureScanSession();
+    secondRestore.release();
+    expect(await newer).toEqual({ ok: false, error: 'unknown' });
+    signup.release();
+
+    expect(await older).toMatchObject({ ok: true, value: { isAnonymous: true } });
+    expect(await third).toEqual(await older);
+    expect(server.callsTo('/auth/v1/signup')).toBe(1);
+  });
+
   test('a restart after a late anonymous answer: the email account', async () => {
     const signup = server.holdNext('signup');
     const scan = ensureScanSession();
