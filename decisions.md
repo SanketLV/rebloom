@@ -39,7 +39,7 @@ Technical decisions and iteration cycles, newest first. A decision is never edit
 - Decision: B, plus a scheduled `npm audit` workflow. Turning B on is a repo setting and needs the user's yes.
 - Consequences: secrets are blocked before they land. Revisit if the repo goes private.
 
-### D-10: CI runs every test on each PR, no path filters (2026-12-18) — Proposed (PR #56)
+### D-10: CI runs every test on each PR, no path filters (2026-12-18) — Accepted (PR #56, merged)
 - Decision: `ci.yml` jobs app, landing, supabase are required checks. No path filters, because a required check that never starts blocks the merge.
 
 ### D-09: Kindwise (plant.id) for diagnosis through an Edge Function (2026-11) — Accepted

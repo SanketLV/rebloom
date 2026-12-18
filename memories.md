@@ -34,7 +34,7 @@ Format: `- YYYY-MM-DD: fact. (source)`
 - No `eas.json`, no crash reporting yet.
 - Device checklists not run: scan-diagnosis (Task 34), Kindwise, accounts. See `.handoff/device-checklist.md`.
 - 2026-12-18: `npm audit --omit=dev` in `app/` reports 1 critical + 4 high, all in build tooling (cross-spawn, node-forge, ws, zod via Expo CLI/Metro). `npm audit fix` (non-breaking) is available. `landing/` is clean.
-- 2026-12-18: PR #56 (`feature/ci-pr-checks`) adds `ci.yml` running app, landing and Supabase tests on every PR. Not merged yet.
+- 2026-12-18: PR #56 (`feature/ci-pr-checks`) added `ci.yml`: app, landing and Supabase tests on every PR. Merged 2026-12-18.
 - 2026-12-18: `origin/main` has 15 commits that `origin/develop` lacks. Check before cutting a branch from develop.
 - 2026-12-18: GitHub secret scanning, push protection and Dependabot alerts are off on the public repo.
 
