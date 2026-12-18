@@ -13,7 +13,7 @@ export const SCREENS: readonly OnboardingScreen[] = [
     photo: require('../../assets/onboarding/welcome.webp'),
     focus: 0.24,
     title: "Find out what's wrong with your plant",
-    body: 'Snap a photo for a free diagnosis. No account, no card.',
+    body: 'Snap a photo for a free diagnosis. No account or card needed.',
   },
   {
     photo: require('../../assets/onboarding/scan.webp'),

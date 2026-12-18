@@ -22,7 +22,7 @@ type Props = {
 
 // ErrorState artboard layout. Defaults: a photo that couldn't be read.
 export function ErrorState({
-  title = "We couldn't read this photo",
+  title = "We couldn't check this photo",
   body = 'Something went wrong while checking it. Try again, or scan another plant.',
   primary,
   secondary,

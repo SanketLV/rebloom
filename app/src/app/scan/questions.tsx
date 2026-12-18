@@ -153,7 +153,7 @@ export default function QuestionsScreen() {
           <View style={styles.cardText}>
             <Text style={[type.bodyStrong, styles.cardTitle]}>{headerLabel(diagnosis)}</Text>
             <Text style={[type.small, styles.cardBody]}>
-              Two causes look alike. Your answers decide.
+              Two causes look alike, so a few answers will tell them apart.
             </Text>
             {isDemoDiagnoser(diagnosis.diagnoserId) && <DemoTag />}
           </View>

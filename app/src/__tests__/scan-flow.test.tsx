@@ -128,7 +128,7 @@ describe('Analyzing', () => {
   test('a low-confidence result asks for a better photo first', async () => {
     mockDiagnose.mockResolvedValue(UNSURE);
     const view = await shoot();
-    expect(await screen.findByText("We couldn't get a clear read")).toBeOnTheScreen();
+    expect(await screen.findByText("We're not sure yet")).toBeOnTheScreen();
     expect(view).toHavePathname('/scan/analyzing');
   });
 
@@ -151,7 +151,7 @@ describe('Analyzing', () => {
     mockManipulator.failNext = new Error('decode failed');
     const view = await shoot();
     expect(
-      await screen.findByRole('header', { name: "We couldn't read this photo" }),
+      await screen.findByRole('header', { name: "We couldn't check this photo" }),
     ).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(view).toHavePathname('/scan/questions'));
@@ -162,14 +162,14 @@ describe('Analyzing', () => {
     mockDiagnose.mockReturnValue(new Promise(() => {}));
     await shoot();
     expect(
-      await screen.findByRole('header', { name: "We couldn't read this photo" }),
+      await screen.findByRole('header', { name: "We couldn't check this photo" }),
     ).toBeOnTheScreen();
   });
 
   test('Try again after a diagnose failure reuses the prepared photo', async () => {
     mockDiagnose.mockRejectedValueOnce(new Error('model crashed'));
     const view = await shoot();
-    await screen.findByRole('header', { name: "We couldn't read this photo" });
+    await screen.findByRole('header', { name: "We couldn't check this photo" });
     const rendersBefore = mockManipulator.manipulate.mock.calls.length;
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(view).toHavePathname('/scan/questions'));
@@ -231,7 +231,7 @@ describe('Questions', () => {
   test('the header card names the two likeliest causes and is marked Demo', async () => {
     await reachQuestions();
     expect(screen.getByText('Underwatering or overwatering?')).toBeOnTheScreen();
-    expect(screen.getByText('Two causes look alike. Your answers decide.')).toBeOnTheScreen();
+    expect(screen.getByText('Two causes look alike, so a few answers will tell them apart.')).toBeOnTheScreen();
     expect(screen.getByText('Demo')).toBeOnTheScreen();
   });
 
@@ -642,7 +642,7 @@ describe('review round 1', () => {
     await waitFor(() => expect(fakeFs.under(`${CACHE}/scans`)).toHaveLength(1));
     const [prepared] = fakeFs.under(`${CACHE}/scans`);
     await waitFor(() =>
-      expect(screen.getByLabelText('Your photo being analyzed').props.source).toEqual({
+      expect(screen.getByLabelText('Your photo being checked').props.source).toEqual({
         uri: prepared,
       }),
     );
