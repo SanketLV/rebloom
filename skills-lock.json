@@ -1,0 +1,29 @@
+{
+  "skills": {
+    "improve-retention": {
+      "commit": "436074a61568d7805e94607bdedec4a73784a6da",
+      "computedHash": "89c620500f4990eb82b037df65cc6ffaf26c4e76fd8d9530b48cbe867db974b8",
+      "installMode": "copy",
+      "skillPath": "improve-retention/SKILL.md",
+      "source": "wondelai/skills",
+      "sourceType": "github"
+    },
+    "ios-hig-design": {
+      "commit": "436074a61568d7805e94607bdedec4a73784a6da",
+      "computedHash": "0d2cecaf97fe82431e7727ae0bef96c9e7d3fe86a15e3dec45da69370be4dc55",
+      "installMode": "copy",
+      "skillPath": "ios-hig-design/SKILL.md",
+      "source": "wondelai/skills",
+      "sourceType": "github"
+    },
+    "monetizing-innovation": {
+      "commit": "436074a61568d7805e94607bdedec4a73784a6da",
+      "computedHash": "91dc67780d41ca6faf8bced898ce5af6f85c879678fd7393cb2c521a8d68ce46",
+      "installMode": "copy",
+      "skillPath": "monetizing-innovation/SKILL.md",
+      "source": "wondelai/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
