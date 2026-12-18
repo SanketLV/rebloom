@@ -132,7 +132,10 @@ function noteSignedOut() {
 function handleAuthChange(event: AuthChangeEvent, session: Session | null) {
   // TEMP debug for CI (remove before merge).
   if (process.env.REBLOOM_DEBUG_AUTH) {
-    console.log('[auth-debug]', event, session?.user.id ?? null, JSON.stringify({ currentUserId, blockedUntilSignIn, stored: signedInUserId(), t: Date.now() }));
+    const testName = (globalThis as { expect?: { getState?: () => { currentTestName?: string } } }).expect?.getState?.().currentTestName;
+    if (testName?.includes('offline start with an expired token')) {
+      console.log('[auth-debug]', event, session?.user.id ?? null, session?.refresh_token ?? null, JSON.stringify({ currentUserId, blockedUntilSignIn, stored: signedInUserId(), t: Date.now() }), new Error().stack?.split('\n').slice(2, 9).join(' | '));
+    }
   }
   if (blockedUntilSignIn && event !== 'SIGNED_OUT') {
     if (session && hasStoredSession()) removeSessionKeys();
