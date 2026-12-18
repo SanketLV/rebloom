@@ -1,0 +1,100 @@
+# Runs every test on each pull request into develop or main. The jobs below are required checks
+# (repo ruleset "PR checks"): a pull request can't merge until app, landing and supabase all pass.
+# No path filters on purpose: a required check that never starts would block the merge forever.
+# Job names are the check names the ruleset requires; rename one here and in the ruleset together.
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same PR cancels the run that is now out of date.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test -- --ci
+
+  landing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: landing/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # Builds and runs the dist checks; never deploys (that's landing-deploy.yml, on main only).
+      - run: npm run build
+
+  # Local Supabase stack in Docker on the runner. Never production: tests/local/guard.mjs refuses
+  # any non-local address, and no secrets are passed to this job.
+  supabase:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Static checks (no network)
+        run: node --test "supabase/tests/*.test.mjs"
+
+      - name: Start the local stack
+        run: npx -y supabase@3 start
+
+      - name: Database tests (pgTAP)
+        run: npx -y supabase@3 test db
+
+      # The diagnose tests need the functions pointed at the fake plant.id (functions/.env.example).
+      - name: Serve Edge Functions
+        run: |
+          cp supabase/functions/.env.example supabase/functions/.env
+          nohup npx -y supabase@3 functions serve --env-file supabase/functions/.env > functions.log 2>&1 &
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:54321/functions/v1/delete-account || true)
+            if [ "$code" = "401" ]; then echo "functions up"; exit 0; fi
+            sleep 2
+          done
+          echo "functions did not come up"; cat functions.log; exit 1
+
+      - name: Local API tests
+        run: node --test "supabase/tests/local/*.test.mjs"
+
+      - name: Function logs
+        if: failure()
+        run: cat functions.log || true
