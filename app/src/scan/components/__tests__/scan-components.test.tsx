@@ -113,7 +113,7 @@ test('LowConfidenceSheet is honest about why and offers both ways on', async () 
   const onRetake = jest.fn();
   const onUseAnyway = jest.fn();
   await show(<LowConfidenceSheet visible onRetake={onRetake} onUseAnyway={onUseAnyway} />);
-  expect(screen.getByText("We couldn't get a clear read")).toBeOnTheScreen();
+  expect(screen.getByText("We're not sure yet")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('button', { name: 'Retake photo' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Use it anyway' }));
   expect(onRetake).toHaveBeenCalledTimes(1);
@@ -129,7 +129,7 @@ test('ErrorState offers Try again and Scan another plant', async () => {
       secondary={{ label: 'Scan another plant', onPress: onScanAnother }}
     />,
   );
-  expect(screen.getByRole('header', { name: "We couldn't read this photo" })).toBeOnTheScreen();
+  expect(screen.getByRole('header', { name: "We couldn't check this photo" })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Scan another plant' }));
   expect(onRetry).toHaveBeenCalled();

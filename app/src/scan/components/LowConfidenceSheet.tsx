@@ -8,7 +8,7 @@ import { PhotoTips } from './TipsSheet';
 
 type Props = { visible: boolean; onRetake: () => void; onUseAnyway: () => void };
 
-const TITLE = "We couldn't get a clear read";
+const TITLE = "We're not sure yet";
 
 // RetakeSheet artboard. Blur isn't detected, so the copy doesn't claim it is.
 // Back means retake, matching Back on Analyzing.
