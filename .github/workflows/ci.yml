@@ -74,8 +74,17 @@ jobs:
       - name: Static checks (no network)
         run: node --test "supabase/tests/*.test.mjs"
 
+      # Image pulls sometimes hit the registry's rate limit ("Rate exceeded"), and a failed start
+      # leaves containers holding the ports. Clear them on the runner and try again, up to 3 times.
       - name: Start the local stack
-        run: npx -y supabase@3 start
+        run: |
+          for attempt in 1 2 3; do
+            npx -y supabase@3 start && exit 0
+            echo "::warning::supabase start failed (attempt $attempt of 3)"
+            npx -y supabase@3 stop --no-backup || true
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Database tests (pgTAP)
         run: npx -y supabase@3 test db
