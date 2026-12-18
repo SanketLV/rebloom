@@ -1,3 +1,10 @@
+// package.json sets "workerIdleMemoryLimit": "1MB", so every test file gets a fresh worker.
+// On Linux (CI), a worker that had already run many files hung forever in a later file: React's
+// act() flush kept being re-queued with an empty act queue, so the test timed out and the worker
+// spun at 100% CPU (useResendTimer and TabBar were the usual victims). A fresh worker per file
+// never hangs. ponytail: worker restart per file costs ~1 s each; find what leaks across files
+// (something keeps calling act after its file ended) and drop the limit if test time matters.
+
 // Native modules have no JS implementation in jest. These stand-ins live in
 // src/testing; tests drive them through its mock* controls.
 jest.mock('expo-file-system', () => require('./src/testing/fileSystemFake').fileSystemModule);
