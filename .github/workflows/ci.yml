@@ -37,8 +37,6 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test -- --ci
-        env:
-          REBLOOM_DEBUG_AUTH: '1' # TEMP debug (remove before merge)
 
   landing:
     runs-on: ubuntu-latest

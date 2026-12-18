@@ -130,10 +130,6 @@ function noteSignedOut() {
 }
 
 function handleAuthChange(event: AuthChangeEvent, session: Session | null) {
-  // TEMP debug for CI (remove before merge).
-  if (process.env.REBLOOM_DEBUG_AUTH) {
-    console.log('[auth-debug]', event, session?.user.id ?? null, JSON.stringify({ currentUserId, blockedUntilSignIn, stored: signedInUserId(), t: Date.now() }));
-  }
   if (blockedUntilSignIn && event !== 'SIGNED_OUT') {
     if (session && hasStoredSession()) removeSessionKeys();
     return;
