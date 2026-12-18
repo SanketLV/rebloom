@@ -166,7 +166,10 @@ test('whatever order saves, edits and retakes land in, a verdict stays with its 
     }),
     { numRuns: 1000 },
   );
-  expect(moved).toBeGreaterThan(20); // the race this is about was reached
+  // The race this is about was reached. How often depends on the random seed: over 20 seeds it
+  // was 16 to 42 times (mean 25), so "> 20" failed 1 run in 5. At least 5 still proves the race
+  // and fails about once in 4 million runs.
+  expect(moved).toBeGreaterThanOrEqual(5);
 }, 120_000);
 
 test('finish re-ranks the diagnosis with the answers', async () => {
