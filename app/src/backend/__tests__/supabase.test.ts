@@ -161,6 +161,26 @@ describe('getSupabase', () => {
     expect(removeListener).toHaveBeenCalledTimes(1);
     expect(getSupabase()).not.toBe(first);
   });
+
+  // A dropped client's refresh retries keep running on real timers after its test. They used to
+  // reach the next test's server and overwrite its stored session (session.test.ts flaked on CI).
+  test('a client dropped by reset can no longer call the server or change the stored session', async () => {
+    getSupabase();
+    const options = createClientMock.mock.calls[0][2]!;
+    const oldStorage = options.auth!.storage as Storage;
+    const oldFetch = options.global!.fetch!;
+    resetSupabaseForTests();
+
+    const next = jest.fn(() => Promise.resolve({ ok: true } as Response));
+    globalThis.fetch = next;
+    fakeLocalStorage.setItem(SESSION_STORAGE_KEY, 'current');
+
+    await expect(oldFetch(`${URL}/auth/v1/token`)).rejects.toThrow(TypeError);
+    expect(next).not.toHaveBeenCalled();
+    oldStorage.setItem(SESSION_STORAGE_KEY, 'stale');
+    oldStorage.removeItem(SESSION_STORAGE_KEY);
+    expect(fakeLocalStorage.getItem(SESSION_STORAGE_KEY)).toBe('current');
+  });
 });
 
 // late-anonymous-sign-in spec R1, R6: supabase-js saves the session through our adapter, and the

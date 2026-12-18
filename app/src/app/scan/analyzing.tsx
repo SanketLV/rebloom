@@ -258,12 +258,12 @@ export default function AnalyzingScreen() {
             <Image
               source={{ uri: photoUri }}
               style={styles.photo}
-              accessibilityLabel="Your photo being analyzed"
+              accessibilityLabel="Your photo being checked"
             />
           )}
           <View style={[styles.chip, { top: insets.top + spacing.xl }]}>
             <Text style={[type.chip, styles.chipText]}>
-              {kindwise ? 'Checking your photo' : 'Analyzing on your phone'}
+              {kindwise ? 'Checking your photo' : 'Checking on your phone'}
             </Text>
           </View>
         </View>
@@ -271,7 +271,7 @@ export default function AnalyzingScreen() {
         <View style={[styles.card, { paddingBottom: insets.bottom + spacing.xl }]}>
           <View style={styles.heading}>
             <Text accessibilityRole="header" style={[type.title, styles.title]}>
-              Reading the leaf…
+              Checking the leaf…
             </Text>
             {isDemoDiagnoser(diagnoser.id) && <DemoTag />}
           </View>
@@ -288,8 +288,8 @@ export default function AnalyzingScreen() {
           <View style={styles.spacer} />
           {kindwise ? (
             <Text style={[type.caption, styles.footerText]}>
-              An automated check. Your photo is sent without its location to Kindwise, which may
-              keep, reuse and share it. We ask it to delete its copy, but that may not undo this.
+              An automated check. Your photo is sent without its location to Kindwise. We ask it to
+              delete its copy, but it may still keep, reuse and share it.
             </Text>
           ) : (
             <View style={styles.footer}>

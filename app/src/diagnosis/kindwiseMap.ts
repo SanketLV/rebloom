@@ -42,7 +42,9 @@ const normalize = (name: string) =>
     .toLowerCase();
 
 export function conditionFor(name: string): ConditionId | null {
-  return CONDITION_BY_NAME[normalize(name)] ?? null;
+  const key = normalize(name);
+  // Own keys only: a Kindwise name such as "__proto__" must not reach the object prototype.
+  return Object.hasOwn(CONDITION_BY_NAME, key) ? CONDITION_BY_NAME[key] : null;
 }
 
 type Obj = Record<string, unknown>;
@@ -94,13 +96,13 @@ export function treatmentFrom(raw: unknown): Record<string, Treatment> {
 export function fromServer(raw: unknown): Diagnosis {
   const body = obj(raw);
 
-  const treatment: Record<string, Treatment> = {};
+  const treatment: [string, Treatment][] = [];
   const fromKindwise: Candidate[] = list(body.diseases).flatMap((d) => {
     const o = obj(d);
     const id = str(o.id);
     const name = str(o.name);
     if (!id || !name) return [];
-    treatment[id] = treatmentOf(o.treatment);
+    treatment.push([id, treatmentOf(o.treatment)]);
     const disease: Disease = { id, name, commonNames: strs(o.common_names), description: str(o.description) };
     return [{ conditionId: conditionFor(name), confidence: prob(o.probability), disease }];
   });
@@ -129,7 +131,8 @@ export function fromServer(raw: unknown): Diagnosis {
     candidates: candidates.sort((a, b) => b.confidence - a.confidence).slice(0, TOP),
     species: speciesFrom(body.species),
     question: questionFrom(body.question),
-    treatment,
+    // fromEntries defines own keys, so an id such as "__proto__" stays a key.
+    treatment: Object.fromEntries(treatment),
     scansLeft: typeof scansLeft === 'number' && Number.isInteger(scansLeft) && scansLeft >= 0 ? scansLeft : null,
   };
 }

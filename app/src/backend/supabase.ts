@@ -52,15 +52,25 @@ function sessionWriteAllowed(value: string): boolean {
   }
 }
 
+// Counts clients. The app only ever has one; resetSupabaseForTests retires it, and a retired
+// client's refresh retries (still running on timers) must not reach the next test's server or
+// overwrite its stored session.
+let generation = 0;
+
 // What supabase-js reads and writes: the SQLite-backed localStorage, with the block and gate above.
-const sessionStorage = {
-  getItem: (key: string) => globalThis.localStorage.getItem(key),
-  setItem: (key: string, value: string) => {
-    if (isSessionKey(key) && !sessionWriteAllowed(value)) return;
-    globalThis.localStorage.setItem(key, value);
-  },
-  removeItem: (key: string) => globalThis.localStorage.removeItem(key),
-};
+function sessionStorageFor(live: () => boolean) {
+  return {
+    getItem: (key: string) => globalThis.localStorage.getItem(key),
+    setItem: (key: string, value: string) => {
+      if (!live()) return;
+      if (isSessionKey(key) && !sessionWriteAllowed(value)) return;
+      globalThis.localStorage.setItem(key, value);
+    },
+    removeItem: (key: string) => {
+      if (live()) globalThis.localStorage.removeItem(key);
+    },
+  };
+}
 let appStateSubscription: NativeEventSubscription | null = null;
 
 function followAppState(auth: SupabaseClient['auth']) {
@@ -84,10 +94,12 @@ export function getSupabase(): SupabaseClient | null {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require('expo-sqlite/localStorage/install');
 
+  const mine = ++generation;
+  const live = () => mine === generation;
   try {
     client = createClient(config.url, config.key, {
       auth: {
-        storage: sessionStorage,
+        storage: sessionStorageFor(live),
         storageKey: SESSION_STORAGE_KEY,
         autoRefreshToken: true,
         persistSession: true,
@@ -95,7 +107,11 @@ export function getSupabase(): SupabaseClient | null {
         flowType: 'pkce',
       },
       // Looked up per request, so a fetch swapped in later (tests, polyfills) is used.
-      global: { fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args) },
+      // A retired client fails like a dropped connection, which supabase-js treats as offline.
+      global: {
+        fetch: (...args: Parameters<typeof fetch>) =>
+          live() ? globalThis.fetch(...args) : Promise.reject(new TypeError('Network request failed')),
+      },
     });
   } catch (error) {
     // A config readBackendConfig accepted but supabase-js didn't: no backend, never a crash.
@@ -107,12 +123,13 @@ export function getSupabase(): SupabaseClient | null {
   return client;
 }
 
-/** Tests only: stop the refresh timer, drop the listener and forget the client. */
+/** Tests only: stop the refresh timer, drop the listener, and forget and retire the client. */
 export function resetSupabaseForTests(): void {
   appStateSubscription?.remove();
   appStateSubscription = null;
   if (client) void client.auth.stopAutoRefresh();
   client = null;
+  generation += 1;
   sessionWritesBlocked = false;
   sessionWriteGate = null;
 }

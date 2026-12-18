@@ -30,7 +30,7 @@ export function UnfinishedScanRow({
       : state === 'retry'
         ? "Diagnosis didn't finish · Try again"
         : state === 'other_account'
-          ? 'Scanned with another account: switch back to finish it'
+          ? 'Scanned with another account · Switch back to finish'
           : 'Finishing diagnosis…';
   const body = (
     <>

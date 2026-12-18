@@ -195,7 +195,7 @@ test('Analyzing says Kindwise may keep the photo and that deleting may not undo 
   server.answers = ['hang'];
   await shoot();
   expect(
-    await screen.findByText(/Kindwise, which may keep, reuse and share it\. We ask it to delete its copy, but that may not undo this\./),
+    await screen.findByText(/Kindwise\. We ask it to delete its copy, but it may still keep, reuse and share it\./),
   ).toBeOnTheScreen();
 });
 
