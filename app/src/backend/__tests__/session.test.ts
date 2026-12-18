@@ -1155,10 +1155,6 @@ describe('swarm findings', () => {
     await pass(1_000);
     expect(await second).toMatchObject({ ok: true, value: { id: 'u-email' } });
     expect(stored().refresh_token).toBe('r2');
-    // supabase-js tells its listeners a few async steps after it saves the session: on a busy CI
-    // runner the save could be seen before the event. Wait a bounded number of turns, so an event
-    // that never comes still fails.
-    for (let turn = 0; turn < 20 && !events.some((e) => e.type === 'refreshed'); turn += 1) await pass(0);
     expect(events).toContainEqual({ type: 'refreshed', user: expect.objectContaining({ id: 'u-email' }) });
 
     expect((await signOut()).ok).toBe(true);
