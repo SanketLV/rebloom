@@ -14,6 +14,8 @@ Plant care app. `app/` is the Expo app (see `app/AGENTS.md`), `landing/` the lan
 - `supabase/tests/local/` makes users and sends email: local stack only (its guard refuses anything else). `supabase/tests/*.test.mjs` is static (no network); the waitlist tests against production live in `supabase/tests/production/` and run only with `REBLOOM_PROD_TESTS=1`.
 - The app reaches Supabase only through `app/src/backend/` (see `app/README.md`, Backend).
 
+@AGENTS.md
+
 @app/AGENTS.md
 
 Review rules and the risk scale for every change:

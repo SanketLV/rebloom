@@ -1,0 +1,39 @@
+# Fails when a runtime dependency of app/ or landing/ has a known high or critical advisory.
+# Runs on PRs that change a lockfile, weekly (new advisories appear without code changes), and by hand.
+# Not a required check yet: app/ has open advisories in Expo build tooling until `npm audit fix` lands.
+# Secret scanning is GitHub's own (repo settings), not this workflow (decisions.md D-11).
+name: Security
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - '**/package-lock.json'
+      - '.github/workflows/security.yml'
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [app, landing]
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # Reads only the lockfile; no install, so no package scripts run.
+      - run: npm audit --omit=dev --audit-level=high
