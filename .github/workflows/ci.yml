@@ -10,7 +10,9 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
+  pull-requests: write
 
 # A new push to the same PR cancels the run that is now out of date.
 concurrency:
@@ -107,3 +109,39 @@ jobs:
       - name: Function logs
         if: failure()
         run: cat functions.log || true
+
+  report-failure:
+    # This job runs after all checks finish and only comments on PR-triggered runs.
+    if: ${{ failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [app, landing, supabase]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comment with failed checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          failed_jobs=$(gh api "repos/$GH_REPOSITORY/actions/runs/$GH_RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')
+          [ -n "$failed_jobs" ] || failed_jobs="One or more CI checks failed (job details are unavailable)."
+
+          body=$(cat <<EOF
+          <!-- ci-failure-report -->
+          CI failed for this pull request.
+
+          Failed jobs: $failed_jobs
+
+          [View the failed workflow run]($GH_RUN_URL)
+          EOF
+          )
+
+          existing_comment=$(gh api "repos/$GH_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
+            --paginate --jq '.[] | select(.body | contains("<!-- ci-failure-report -->")) | .id' | tail -n 1)
+          if [ -n "$existing_comment" ]; then
+            gh api "repos/$GH_REPOSITORY/issues/comments/$existing_comment" -X PATCH -f body="$body"
+          else
+            gh api "repos/$GH_REPOSITORY/issues/$PR_NUMBER/comments" -X POST -f body="$body"
+          fi
