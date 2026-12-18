@@ -119,3 +119,22 @@ test('no more than 3 candidates, sorted by confidence', () => {
   );
   expect(d.candidates.map((c) => c.disease?.id)).toEqual(['b', 'c', 'd']);
 });
+
+// Names and ids come from Kindwise: one that matches an Object.prototype key must stay plain data.
+test.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])(
+  'a disease named or keyed "%s" stays unmapped and keeps its treatment',
+  (key) => {
+    expect(conditionFor(key)).toBeNull();
+    const d = fromServer(
+      body({
+        diseases: [
+          disease(key, key, 0.5, { treatment: { prevention: ['Prune it.'], biological: [], chemical: [] } }),
+        ],
+      }),
+    );
+    expect(d.candidates[0]).toMatchObject({ conditionId: null, disease: { id: key, name: key } });
+    expect(Object.prototype.hasOwnProperty.call(d.treatment, key)).toBe(true);
+    expect(d.treatment?.[key]?.prevention).toEqual(['Prune it.']);
+    expect(Object.getPrototypeOf(d.treatment)).toBe(Object.prototype);
+  },
+);
