@@ -1,7 +1,9 @@
-import { useEffect, useRef, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
+  Animated,
   BackHandler,
+  Easing,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -9,10 +11,18 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useReduceMotion } from '@/lib/useReduceMotion';
 import { colors, radius, scrim, spacing } from '@/theme/tokens';
+
+// Drawer timing: opening is what the user watches, closing is the app answering, so it's quicker.
+const ENTER_MS = 300;
+const EXIT_MS = 200;
+// The iOS-like drawer curve (Ionic): fast start, long gentle settle.
+const DRAWER_EASING = Easing.bezier(0.32, 0.72, 0, 1);
 
 type Props = {
   visible: boolean;
@@ -42,6 +52,31 @@ export function BottomSheet({
 }: Props) {
   const insets = useSafeAreaInsets();
   const focusTarget = useRef<ComponentRef<typeof Text>>(null);
+  const reduceMotion = useReduceMotion();
+  const { height: windowHeight } = useWindowDimensions();
+  // 0 closed, 1 open. Scrim opacity follows it; the sheet slides by its own height.
+  const [progress] = useState(() => new Animated.Value(0));
+  // The sheet's height once laid out; the window's until then, which is off screen either way.
+  const [sheetHeight] = useState(() => new Animated.Value(windowHeight));
+  // Stays true through the closing animation, so the sheet can leave before it unmounts.
+  const [mounted, setMounted] = useState(visible);
+  if (visible && !mounted) setMounted(true);
+
+  // A new target retargets from wherever the sheet is, so reopening mid-close turns it around.
+  // A closed sheet has nothing to animate (every screen mounts its sheets closed).
+  useEffect(() => {
+    if (!mounted) return;
+    const animation = Animated.timing(progress, {
+      toValue: visible ? 1 : 0,
+      duration: visible ? ENTER_MS : EXIT_MS,
+      easing: DRAWER_EASING,
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => {
+      if (finished && !visible) setMounted(false);
+    });
+    return () => animation.stop();
+  }, [visible, mounted, progress]);
 
   // Move screen-reader focus into the sheet as it opens, so its label is read. The event only
   // takes on an accessibility element (RN requires accessible on the receiver, and the sheet's
@@ -59,29 +94,44 @@ export function BottomSheet({
     return () => subscription.remove();
   }, [visible, dismissible, onClose]);
 
-  if (!visible) return null;
+  if (!mounted) return null;
+  // Reduce Motion keeps the fade and drops the movement.
+  const motion = reduceMotion
+    ? { opacity: progress }
+    : { transform: [{ translateY: Animated.multiply(Animated.subtract(1, progress), sheetHeight) }] };
   const sheet = (
-    <View style={StyleSheet.absoluteFill}>
-      {dismissible ? (
-        <Pressable
-          style={[StyleSheet.absoluteFill, styles.scrim]}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-        />
-      ) : (
-        <View style={[StyleSheet.absoluteFill, styles.scrim]} />
-      )}
+    // While closing, the sheet is on its way out: touches and screen readers go to the screen.
+    <View
+      testID="sheet-root"
+      style={[StyleSheet.absoluteFill, { pointerEvents: visible ? 'auto' : 'none' }]}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
+      <Animated.View testID="sheet-scrim" style={[StyleSheet.absoluteFill, { opacity: progress }]}>
+        {dismissible ? (
+          <Pressable
+            style={[StyleSheet.absoluteFill, styles.scrim]}
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          />
+        ) : (
+          <View style={[StyleSheet.absoluteFill, styles.scrim]} />
+        )}
+      </Animated.View>
       <KeyboardAvoidingView
         style={styles.anchor}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View accessibilityViewIsModal style={[styles.sheet, { paddingBottom: spacing.xl + insets.bottom }]}>
+        <Animated.View
+          testID="sheet"
+          accessibilityViewIsModal={visible}
+          onLayout={(event) => sheetHeight.setValue(event.nativeEvent.layout.height)}
+          style={[styles.sheet, { paddingBottom: spacing.xl + insets.bottom }, motion]}>
           <View style={styles.handle} />
           {/* The invisible node the focus event targets. No text children: the label would then
               appear twice in the tree for text queries; `accessibilityLabel` alone is read out. */}
           <Text ref={focusTarget} accessible accessibilityLabel={label} style={styles.focusLabel} />
           {children}
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </View>
   );
@@ -91,7 +141,7 @@ export function BottomSheet({
     <Modal
       testID="sheet-modal"
       transparent
-      animationType="fade"
+      animationType="none"
       statusBarTranslucent
       navigationBarTranslucent
       onRequestClose={dismissible ? onClose : undefined}>
