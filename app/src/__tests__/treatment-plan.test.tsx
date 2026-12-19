@@ -4,6 +4,7 @@ import { renderRouter } from 'expo-router/testing-library';
 import { AccessibilityInfo, BackHandler } from 'react-native';
 
 import type { Diagnosis } from '@/diagnosis/types';
+import { formatDay } from '@/plants/formatDay';
 import * as saveScan from '@/scan/saveScan';
 import * as plantsRepo from '@/storage/plantsRepo';
 import { persistScan, replaceFeedback, type ScanInput } from '@/storage/scansRepo';
@@ -138,7 +139,8 @@ describe('from a scan result', () => {
     expect(screen.getByText('About water excess.')).toBeOnTheScreen();
     expect(screen.queryByText('Soak the pot.')).toBeNull();
     expect(screen.queryByText('Use a fungicide.')).toBeNull();
-    expect(screen.queryByText(/From your scan on/)).toBeNull();
+    // Said even for a fresh scan: a result reopened from My Plants can be days old.
+    expect(screen.getByText(/^From your scan on /)).toBeOnTheScreen();
 
     await back();
     await waitFor(() => expect(view).toHavePathname('/scan/result'));
@@ -380,6 +382,34 @@ describe('from a scan result', () => {
     const plants = await plantsRepo.listPlants(db);
     expect(plants.map((p) => p.name)).toEqual(['Monty']);
     expect(await plantsRepo.getPlantPlan(db, plants[0].id)).not.toBeNull();
+  });
+
+  test('a scan reopened from My Plants shows the day it was taken, not today', async () => {
+    const view = await renderRouter('./src/app', { initialUrl: '/plants' });
+    await screen.findByRole('header', { name: 'No plants yet' });
+    await persistScan(
+      mockSqlite.db(),
+      {
+        id: 's1',
+        plantId: null,
+        photoPath: 'photos/s1.jpg',
+        diagnoserId: 'kindwise-v1',
+        modelResult: KINDWISE.candidates,
+        finalResult: KINDWISE.candidates,
+        answers: { watering: 'water_2_3_days' },
+        treatment: TREATMENT,
+      },
+      '2026-12-07T09:00:00.000Z',
+    );
+    fakeFs.put(`${DOCUMENT}/photos/s1.jpg`, { size: 90_000, width: 800, height: 600 });
+
+    await act(async () => router.push({ pathname: '/scan/resume', params: { id: 's1' } }));
+    await screen.findByText('Most likely');
+    await openPlan(view, 'See treatment plan');
+
+    // The phone's own date format: CI and devices differ.
+    expect(screen.getByText(`From your scan on ${formatDay('2026-12-07T09:00:00.000Z')}`)).toBeOnTheScreen();
+    expect(screen.queryByText(`From your scan on ${formatDay(new Date().toISOString())}`)).toBeNull();
   });
 
   test('a double tap on Back stops at the result', async () => {

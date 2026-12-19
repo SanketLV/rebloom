@@ -228,6 +228,13 @@ describe('pending and ready scans', () => {
     expect(await getScan(db, 'scan-1')).toMatchObject({ status: 'pending', diagnosis: null });
   });
 
+  test('getScan gives when the scan was taken, after it is ready too', async () => {
+    await pending();
+    expect((await getScan(db, 'scan-1'))?.createdAt).toBe(T1);
+    await markReady(db, 'scan-1', KW, T2);
+    expect((await getScan(db, 'scan-1'))?.createdAt).toBe(T1);
+  });
+
   test('inserting the same pending scan twice keeps one row', async () => {
     await pending();
     await pending();

@@ -40,6 +40,7 @@ export default function ResumeScanScreen() {
         answers: scan.answers,
         questionAnswer: scan.questionAnswer,
         rejected: scan.rejected,
+        scannedAt: scan.createdAt,
       });
       const answered = Object.keys(scan.answers).length > 0 || scan.questionAnswer !== undefined;
       router.replace(
