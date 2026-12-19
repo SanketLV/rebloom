@@ -262,6 +262,8 @@ export type StoredScan = {
   id: string;
   photoPath: string;
   status: ScanStatus;
+  // When the scan was taken (UTC ISO).
+  createdAt: string;
   // null while pending.
   diagnosis: Diagnosis | null;
   answers: Answers;
@@ -274,6 +276,7 @@ type ScanRow = {
   id: string;
   photo_path: string;
   status: string;
+  created_at: string;
   diagnoser_id: string;
   model_result: string;
   species: string | null;
@@ -286,7 +289,7 @@ type ScanRow = {
 
 export async function getScan(db: Db, id: string): Promise<StoredScan | null> {
   const row = await db.getFirstAsync<ScanRow>(
-    `SELECT id, photo_path, status, diagnoser_id, model_result, species, treatment, kindwise_question,
+    `SELECT id, photo_path, status, created_at, diagnoser_id, model_result, species, treatment, kindwise_question,
        answers, question_answer,
        EXISTS (SELECT 1 FROM scan_feedback f
          WHERE f.scan_id = scans.id AND f.verdict = 'no' AND f.deleted_at IS NULL) AS rejected
@@ -299,6 +302,7 @@ export async function getScan(db: Db, id: string): Promise<StoredScan | null> {
     id: row.id,
     photoPath: row.photo_path,
     status,
+    createdAt: row.created_at,
     diagnosis:
       status === 'pending'
         ? null
