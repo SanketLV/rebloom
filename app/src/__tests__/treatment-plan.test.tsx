@@ -4,6 +4,7 @@ import { renderRouter } from 'expo-router/testing-library';
 import { AccessibilityInfo, BackHandler } from 'react-native';
 
 import type { Diagnosis } from '@/diagnosis/types';
+import { formatDay } from '@/plants/formatDay';
 import * as saveScan from '@/scan/saveScan';
 import * as plantsRepo from '@/storage/plantsRepo';
 import { persistScan, replaceFeedback, type ScanInput } from '@/storage/scansRepo';
@@ -406,7 +407,9 @@ describe('from a scan result', () => {
     await screen.findByText('Most likely');
     await openPlan(view, 'See treatment plan');
 
-    expect(screen.getByText(/^From your scan on 7 Dec 2026$/)).toBeOnTheScreen();
+    // The phone's own date format: CI and devices differ.
+    expect(screen.getByText(`From your scan on ${formatDay('2026-12-07T09:00:00.000Z')}`)).toBeOnTheScreen();
+    expect(screen.queryByText(`From your scan on ${formatDay(new Date().toISOString())}`)).toBeNull();
   });
 
   test('a double tap on Back stops at the result', async () => {
