@@ -21,6 +21,7 @@ const view = (part: Partial<TreatmentView> = {}): TreatmentView => ({
   prevention: ['Let the soil dry.'],
   chemical: ['Use a fungicide.'],
   about: 'Too much water.',
+  sourced: null,
   ...part,
 });
 
