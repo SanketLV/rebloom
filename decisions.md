@@ -28,6 +28,12 @@ Technical decisions and iteration cycles, newest first. A decision is never edit
 
 ## Decisions
 
+### D-13: Claude checks the sourced steps against their page (2026-12-20) — Accepted
+- Context: treatment-protocols-v1 requirement 7 says Sanket compares each sourced step with its page and is recorded as checker.
+- Options: A) Sanket checks; B) Claude checks the page text line by line, Sanket reads the diff.
+- Decision: B, at Sanket's request. Checked against the RHS "Nutrient deficiencies" page text on 2026-12-20; recorded as "Claude, at Sanket's request". Four lines were reworded to match the page, one added ("signs look alike"), and the draft's "simple test kit" claim was dropped (not in the page text).
+- Consequences: faster, but the check is by the same author as the wording. The high-risk diff read by a person still applies. A second problem's steps get their own check.
+
 ### D-12: Project operating files at the repo root (2026-12-18) — Accepted
 - Context: rules, context, decisions and workflows were spread over CLAUDE.md, READMEs, private agent memory and chat.
 - Decision: `AGENTS.md`, `memories.md`, `decisions.md`, `workflows.md`, `references/` at the root; five role agents in `.claude/agents/`. CLAUDE.md imports AGENTS.md only, so the rest costs no context until read.
