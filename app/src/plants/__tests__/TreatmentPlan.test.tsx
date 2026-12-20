@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Linking, StyleSheet, useWindowDimensions } from 'react-native';
 
 import { TreatmentPlan } from '../components/TreatmentPlan';
@@ -214,6 +214,34 @@ describe('Which nutrient?', () => {
     expect(open).toHaveBeenCalledWith(
       'https://www.rhs.org.uk/prevention-protection/nutrient-deficiencies',
     );
+    open.mockRestore();
+  });
+
+  // Break-test #5: a double tap opened the browser twice.
+  test('a double tap opens the page once; after it opened, the link works again', async () => {
+    let opened: () => void = () => {};
+    const open = jest
+      .spyOn(Linking, 'openURL')
+      .mockImplementation(() => new Promise<void>((resolve) => (opened = resolve)));
+    await show(NUTRIENT);
+    const link = screen.getByRole('link', { name: SOURCE_LINK });
+    await act(async () => {
+      fireEvent.press(link);
+      fireEvent.press(link);
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+    await act(async () => opened());
+    await fireEvent.press(link);
+    expect(open).toHaveBeenCalledTimes(2);
+    open.mockRestore();
+  });
+
+  test('a failed open does not lock the link', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('no browser'));
+    await show(NUTRIENT);
+    await fireEvent.press(screen.getByRole('link', { name: SOURCE_LINK }));
+    await fireEvent.press(screen.getByRole('link', { name: SOURCE_LINK }));
+    expect(open).toHaveBeenCalledTimes(2);
     open.mockRestore();
   });
 

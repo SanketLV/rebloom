@@ -76,8 +76,18 @@ function CareCard({ title, notes }: { title: string; notes: string[] }) {
 // the table, never text from Kindwise.
 function Sourced({ sourced }: { sourced: SourcedSteps }) {
   const { name, title, url } = sourced.source;
-  // Rejects only when no app can open https; offline, the browser shows its own message.
-  const open = () => Linking.openURL(url).catch(() => {});
+  // One open at a time: a double tap opened the browser twice (break-test #5).
+  const opening = useRef(false);
+  const open = () => {
+    if (opening.current) return;
+    opening.current = true;
+    // Rejects only when no app can open https; offline, the browser shows its own message.
+    Linking.openURL(url)
+      .catch(() => {})
+      .finally(() => {
+        opening.current = false;
+      });
+  };
   return (
     <View style={styles.card}>
       <Heading>{sourced.title}</Heading>
