@@ -60,7 +60,12 @@ export default function PlantPlanScreen() {
     <TreatmentFrame onBack={() => goBackOr('/plants')}>
       {load.status === 'ready' ? (
         <TreatmentPlan
-          view={treatmentView(load.plan.candidate, load.plan.treatment, load.plan.unsure)}
+          view={treatmentView(
+            load.plan.candidate,
+            load.plan.treatment,
+            load.plan.unsure,
+            load.plan.location,
+          )}
           photoUri={photoUri(load.plan.photoPath)}
           subject={load.plan.name}
           scannedAt={load.plan.scannedAt}

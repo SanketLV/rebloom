@@ -9,6 +9,7 @@ import * as saveScan from '@/scan/saveScan';
 import * as plantsRepo from '@/storage/plantsRepo';
 import { persistScan, replaceFeedback, type ScanInput } from '@/storage/scansRepo';
 import { DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
+import { KINDWISE_NOTES } from '@/testing/kindwiseNotes';
 import { mockCamera, mockKvStore, mockSqlite } from '@/testing/nativeMocks';
 
 jest.mock('expo-font', () => ({
@@ -95,7 +96,7 @@ afterEach(() => jest.restoreAllMocks());
 const back = () => fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
 describe('from a scan result', () => {
-  async function reachResult() {
+  async function reachResult(location = 'Indoors in a pot') {
     const view = await renderRouter('./src/app', { initialUrl: '/scan' });
     await fireEvent.press(
       await screen.findByRole('button', { name: 'Take photo' }, { timeout: 5000 }),
@@ -112,7 +113,7 @@ describe('from a scan result', () => {
     );
     await anyway();
     await screen.findByText('How often do you water it?');
-    const answers = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it', 'Indoors in a pot'];
+    const answers = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it', location];
     for (const [i, answer] of answers.entries()) {
       await fireEvent.press(screen.getByRole('radio', { name: answer }));
       await fireEvent.press(
@@ -209,6 +210,36 @@ describe('from a scan result', () => {
   }
 
   const REJECTED = "You said this diagnosis wasn't right.";
+
+  // treatment-protocols-v1: the plan fits where the plant grows.
+  test('"In the ground" hides the repot note and keeps the rest', async () => {
+    const view = await reachResult('In the ground');
+    expect(screen.getByText('In the ground')).toBeOnTheScreen();
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
+    expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
+    expect(screen.getByText('Let the soil dry.')).toBeOnTheScreen();
+    expect(
+      screen.getByText('Check again in 7 days. If new leaves still look wrong, scan again.'),
+    ).toBeOnTheScreen();
+  });
+
+  test('editing the answer to a pot brings the repot note back', async () => {
+    const view = await reachResult('In the ground');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
+    for (let i = 0; i < 3; i += 1) {
+      await fireEvent.press(await screen.findByRole('button', { name: 'Continue' }));
+    }
+    await fireEvent.press(screen.getByRole('radio', { name: 'Outdoors in a pot' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'See my diagnosis' }));
+    await screen.findByText('Outdoors in a pot');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
+  });
 
   // PR #48 review: "No" was said about one problem, not about whatever tops the ranking later.
   test('"No" stays with its problem when edited answers move another one to the top', async () => {
@@ -476,6 +507,43 @@ async function openSaved(scan: Partial<ScanInput> = {}) {
 }
 
 describe('from a saved plant', () => {
+  // treatment-protocols-v1: the ridge gourd case of 2026-12-19, with Kindwise's real notes.
+  const NUTRIENT = {
+    conditionId: null,
+    confidence: 0.46,
+    disease: disease('nd', 'nutrient deficiency'),
+  };
+  const ridgeGourd = (location: 'location_ground' | 'location_outdoor_pot') => ({
+    modelResult: [NUTRIENT],
+    finalResult: [NUTRIENT],
+    answers: { location },
+    treatment: { nd: KINDWISE_NOTES['nutrient deficiency'] },
+  });
+
+  test('in the ground: "Which nutrient?" with its source, and no replant or repot notes', async () => {
+    await openSaved(ridgeGourd('location_ground'));
+    expect(screen.getByRole('header', { name: 'Which nutrient?' })).toBeOnTheScreen();
+    expect(
+      screen.getByRole('link', { name: 'Source: RHS, Nutrient deficiencies. Opens in your browser.' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/Replant the plant/)).toBeNull();
+    expect(screen.queryByText(/repotted/)).toBeNull();
+    expect(screen.getByText('Add manure or compost to the soil.')).toBeOnTheScreen();
+  });
+
+  test('in a pot outdoors: every Kindwise note shows', async () => {
+    await openSaved(ridgeGourd('location_outdoor_pot'));
+    expect(screen.getByText('Replant the plant into fresh soil rich in nutrients.')).toBeOnTheScreen();
+    expect(screen.getByText(/repotted/)).toBeOnTheScreen();
+  });
+
+  test('another problem has no "Which nutrient?"', async () => {
+    await openSaved({ answers: { location: 'location_ground' } });
+    expect(screen.queryByRole('header', { name: 'Which nutrient?' })).toBeNull();
+    expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
+    expect(screen.getByText('Let the soil dry.')).toBeOnTheScreen();
+  });
+
   test('shows the plant name, scan date and notes without using the network', async () => {
     const network = jest.spyOn(global, 'fetch').mockRejectedValue(new TypeError('offline'));
     const view = await openSaved();
