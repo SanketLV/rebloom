@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react';
 import {
   Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +16,7 @@ import { ChevronLeftIcon } from '@/components/icons';
 import { DemoTag } from '@/scan/components/DemoTag';
 import { colors, radius, spacing, touchTarget, type } from '@/theme/tokens';
 
+import type { SourcedSteps } from '../sourcedSteps';
 import type { TreatmentView } from '../treatmentView';
 import { formatDay } from '../formatDay';
 
@@ -66,6 +68,27 @@ function CareCard({ title, notes }: { title: string; notes: string[] }) {
     <View style={styles.card}>
       <Heading>{title}</Heading>
       <Notes notes={notes} dot={colors.primary} />
+    </View>
+  );
+}
+
+// Steps from a trusted page (treatment-protocols-v1 part B). The link opens only the fixed URL from
+// the table, never text from Kindwise.
+function Sourced({ sourced }: { sourced: SourcedSteps }) {
+  const { name, title, url } = sourced.source;
+  // Rejects only when no app can open https; offline, the browser shows its own message.
+  const open = () => Linking.openURL(url).catch(() => {});
+  return (
+    <View style={styles.card}>
+      <Heading>{sourced.title}</Heading>
+      <Notes notes={sourced.steps} dot={colors.primary} />
+      <Pressable
+        onPress={open}
+        accessibilityRole="link"
+        accessibilityLabel={`Source: ${name}, ${title}. Opens in your browser.`}
+        style={styles.source}>
+        <Text style={[type.small, styles.link]}>Source: {name}</Text>
+      </Pressable>
     </View>
   );
 }
@@ -139,7 +162,7 @@ export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo, reject
   const insets = useSafeAreaInsets();
   // Large text needs the full width, so the photo moves above it.
   const stacked = useWindowDimensions().fontScale > 1.3;
-  const { title, healthy, unsure, natural, prevention, chemical, about } = view;
+  const { title, healthy, unsure, natural, prevention, chemical, about, sourced } = view;
   const gentle = natural.length + prevention.length;
   const hasNotes = gentle + chemical.length > 0;
   // No product advice for a problem the user says is wrong.
@@ -201,9 +224,14 @@ export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo, reject
           {hasNotes && gentle === 0 && (
             <Message>{"We don't have natural steps for this one yet."}</Message>
           )}
+          {/* Like chemical: no advice for a problem the user says is wrong. */}
+          {sourced && !rejected && <Sourced sourced={sourced} />}
           <CareCard title="Natural treatment" notes={natural} />
           <CareCard title="Care and prevention" notes={prevention} />
           <Chemical notes={shownChemical} unsure={unsure} />
+          <Text style={[type.body, styles.text, styles.check]}>
+            Check again in 7 days. If new leaves still look wrong, scan again.
+          </Text>
         </>
       )}
 
@@ -286,4 +314,7 @@ const styles = StyleSheet.create({
   },
   healthyTitle: { color: colors.healthy },
   about: { paddingHorizontal: spacing.xs, gap: spacing.xs },
+  check: { paddingHorizontal: spacing.xs },
+  source: { minHeight: touchTarget, justifyContent: 'center', alignSelf: 'flex-start' },
+  link: { color: colors.primary, textDecorationLine: 'underline' },
 });
