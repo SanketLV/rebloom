@@ -51,7 +51,7 @@ The plan fits where the plant grows, and for nutrient deficiency it helps tell w
 
 ## Data Model
 
-No migration. `answers.location` joins the existing answers JSON on `scans`. The sourced steps ship in the bundle (`app/src/plants/sourcedSteps.ts`), keyed by Kindwise disease id.
+No migration. `answers.location` joins the existing answers JSON on `scans`. The sourced steps ship in the bundle (`app/src/plants/sourcedSteps.ts`), keyed by normalized Kindwise disease name.
 
 ## API Changes
 
@@ -70,7 +70,7 @@ None.
 3. Every Kindwise note for a problem is pot-only and the plant is in the ground: the "no care steps" message, never an empty group.
 4. A keyword hides a note that isn't about pots (e.g. "pot" inside another word): match whole words only; fixtures cover it.
 5. Top problem rejected: sourced steps hidden, like chemical notes today.
-6. Kindwise changes the nutrient deficiency id: no sourced steps, Kindwise notes as today. A test pins the id.
+6. Kindwise renames nutrient deficiency: no sourced steps, Kindwise notes as today. Matched by normalized name like `kindwiseMap.ts` (Kindwise's id for it is unknown); a test pins the name.
 7. Unsure result: "We're not sure yet" stays on top; sourced steps still say "likely".
 8. Long text at 200 % font: wraps, no clipping. Offline: all local; the source link fails with the browser's own message.
 
@@ -84,4 +84,4 @@ None.
 
 ## Open questions
 
-1. Which extension or RHS page for "Which nutrient?" Pick at plan stage; Sanket checks the wording against it.
+1. ~~Which page?~~ RHS "Nutrient deficiencies" (plan, 2026-12-19). Sanket checks the wording against it.
