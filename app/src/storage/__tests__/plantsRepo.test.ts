@@ -233,6 +233,41 @@ describe('getPlantPlan', () => {
     expect(await getPlantPlan(db, 'p1')).toBeNull();
   });
 
+  // treatment-protocols-v1: the plan of a saved plant fits where it grows too.
+  test('reads the location answer of the latest scan', async () => {
+    await persistScan(
+      db,
+      scanFor('p1', 's1', { answers: { location: 'location_indoor_pot' } }),
+      at(1),
+    );
+    await persistScan(
+      db,
+      scanFor('p1', 's2', { answers: { light: 'light_low', location: 'location_ground' } }),
+      at(2),
+    );
+    expect((await getPlantPlan(db, 'p1'))?.location).toBe('location_ground');
+  });
+
+  test('"Not sure" is read back as given', async () => {
+    await persistScan(db, scanFor('p1', 's1', { answers: { location: 'not_sure' } }), at(1));
+    expect((await getPlantPlan(db, 'p1'))?.location).toBe('not_sure');
+  });
+
+  test.each([
+    ['a scan saved before the question', '{"watering":"water_weekly"}'],
+    ['an unknown value', '{"location":"location_moon"}'],
+    ['a non-string value', '{"location":{"x":1}}'],
+    ['broken JSON', 'not json'],
+    ['JSON that is not an object', '["location_ground"]'],
+    ['an empty column', ''],
+  ])('%s: no location, and the plan still loads', async (_case, raw) => {
+    await persistScan(db, scanFor('p1', 's1'), at(1));
+    await db.runAsync("UPDATE scans SET answers = ? WHERE id = 's1'", [raw]);
+    const plan = await getPlantPlan(db, 'p1');
+    expect(plan).not.toBeNull();
+    expect(plan?.location).toBeUndefined();
+  });
+
   test.each(['broken', '[]', 'null', '"text"', '{"d1":7}'])(
     'unreadable notes (%s) give no notes, not a failure',
     async (raw) => {

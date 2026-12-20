@@ -223,7 +223,7 @@ export async function saveAnswers(
 }
 
 // Only answers to questions we still ask.
-function answersFrom(raw: unknown): Answers {
+export function answersFrom(raw: unknown): Answers {
   const stored = (raw ?? {}) as Record<string, unknown>;
   return Object.fromEntries(
     QUESTIONS.flatMap((q) => {

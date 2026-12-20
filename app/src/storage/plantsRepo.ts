@@ -1,9 +1,9 @@
 import { treatmentFrom } from '@/diagnosis/kindwiseMap';
 import { isRejected } from '@/diagnosis/rejection';
-import type { Candidate, Treatment } from '@/diagnosis/types';
+import type { Answer, Candidate, Treatment } from '@/diagnosis/types';
 
 import type { Db } from './db';
-import { parseCandidates, parseJson, type ScanStatus } from './scansRepo';
+import { answersFrom, parseCandidates, parseJson, type ScanStatus } from './scansRepo';
 
 // The newest scan of plant `p` that hasn't been removed.
 const LATEST_SCAN = `SELECT id FROM scans
@@ -93,6 +93,8 @@ export type PlantPlan = {
   unsure: boolean;
   // The user said "No" to the problem on top.
   rejected: boolean;
+  // "Where is it growing?"; undefined on scans saved before it was asked.
+  location?: Answer;
 };
 
 // Null when there is nothing to show: unknown or removed plant, no scan, or an unreadable result.
@@ -106,9 +108,10 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     treatment: string | null;
     low_confidence: number;
     verdict: string | null;
+    answers: string | null;
   }>(
     `SELECT p.name, s.photo_path, s.created_at, s.diagnoser_id, s.final_result, s.treatment,
-       s.low_confidence, f.verdict
+       s.low_confidence, f.verdict, s.answers
      FROM plants p
      JOIN scans s ON s.id = (${LATEST_SCAN})
      LEFT JOIN scan_feedback f ON f.scan_id = s.id AND f.deleted_at IS NULL
@@ -128,6 +131,7 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     // Anything but a clear "no" counts as unsure.
     unsure: row.low_confidence !== 0,
     rejected: isRejected(candidates, row.verdict === 'no'),
+    location: answersFrom(parseJson(row.answers)).location,
   };
 }
 
