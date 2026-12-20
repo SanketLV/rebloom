@@ -29,12 +29,28 @@ test.each([
   'Repot it.',
   'repotting helps',
   'Use a container with drainage holes.',
-  'Pots dry out fast.',
-  'Keep it in a CONTAINER.',
+  'Keep it in a POT.',
   'Choose a pot with a drainage hole',
   'Move the  plant somewhere cooler.',
+  // Break-test #2: pot-only advice the first list missed.
+  'Empty the saucer after watering.',
+  'Use a planter with good drainage.',
+  'Move plants to a shadier place.',
+  'Relocate the plant to a sheltered spot.',
 ])('pot words as whole words: %s', (note) => {
   expect(isPotOnly(note)).toBe(true);
+});
+
+// Break-test #1: a pot word alone doesn't make advice pot-only; these help plants in the ground too.
+test.each([
+  'Collect fallen leaves in a container and destroy them.',
+  'Disinfect tools and pots after use.',
+  'Plant pot marigold nearby to draw pests away.',
+  'Grow pot marigolds as companions.',
+  'Transplant the plant to a sunnier spot.',
+  'Move the affected leaves away from healthy ones.',
+])('not pot-only, though it names a pot: %s', (note) => {
+  expect(isPotOnly(note)).toBe(false);
 });
 
 // "pot" inside another word is not about pots (spec edge 4).
