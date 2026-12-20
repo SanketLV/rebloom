@@ -112,11 +112,11 @@ describe('from a scan result', () => {
     );
     await anyway();
     await screen.findByText('How often do you water it?');
-    const answers = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it'];
+    const answers = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it', 'Indoors in a pot'];
     for (const [i, answer] of answers.entries()) {
       await fireEvent.press(screen.getByRole('radio', { name: answer }));
       await fireEvent.press(
-        screen.getByRole('button', { name: i === 2 ? 'See my diagnosis' : 'Continue' }),
+        screen.getByRole('button', { name: i === answers.length - 1 ? 'See my diagnosis' : 'Continue' }),
       );
     }
     await screen.findByText('Most likely');
@@ -202,7 +202,7 @@ describe('from a scan result', () => {
   async function editWatering(answer: string) {
     await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
     await fireEvent.press(await screen.findByRole('radio', { name: answer }));
-    for (const name of ['Continue', 'Continue', 'See my diagnosis']) {
+    for (const name of ['Continue', 'Continue', 'Continue', 'See my diagnosis']) {
       await fireEvent.press(screen.getByRole('button', { name }));
     }
     await screen.findByText('Most likely');

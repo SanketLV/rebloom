@@ -101,6 +101,17 @@ test('keeps the diagnoser id and does not mutate its input', () => {
   expect(after.diagnoserId).toBe('test');
 });
 
+// treatment-protocols-v1: where the plant grows shapes the plan, never the diagnosis.
+test.each(['location_indoor_pot', 'location_outdoor_pot', 'location_ground'] as const)(
+  '%s does not move any diagnosis',
+  (location) => {
+    const before = diagnosis(['underwatering', 0.45], ['overwatering', 0.35], ['low_light', 0.1]);
+    expect(applyAnswers(before, { location })).toEqual(before);
+    const watered = { watering: 'water_2_3_days' } as const;
+    expect(applyAnswers(before, { ...watered, location })).toEqual(applyAnswers(before, watered));
+  },
+);
+
 test('all-zero confidences stay zero instead of dividing by zero', () => {
   const before = diagnosis(['overwatering', 0], ['root_rot', 0], ['low_light', 0]);
   const after = applyAnswers(before, { watering: 'water_2_3_days' });

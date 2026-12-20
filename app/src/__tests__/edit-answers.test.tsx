@@ -76,6 +76,7 @@ async function answerAll(view: Awaited<ReturnType<typeof openReadyScan>>) {
   await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
   await fireEvent.press(screen.getByRole('button', { name: "I'm not sure" }));
   await fireEvent.press(screen.getByRole('button', { name: "I'm not sure" }));
+  await fireEvent.press(screen.getByRole('button', { name: "I'm not sure" }));
   await waitFor(() => expect(view).toHavePathname('/scan/result'));
 }
 
@@ -114,6 +115,7 @@ test('Edit answers: choices preselected, the new answer shows and is stored', as
   expect(screen.getByRole('radio', { name: 'Yes' })).toBeChecked();
   await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
   await fireEvent.press(screen.getByRole('radio', { name: 'When the soil feels dry' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
   await fireEvent.press(screen.getByRole('button', { name: 'See my diagnosis' }));
