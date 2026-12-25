@@ -5,13 +5,7 @@ import { BottomSheet } from '@/components/BottomSheet';
 import { Button, TextButton } from '@/components/Button';
 import { limitChars } from '@/lib/text';
 import { useSingleFlight } from '@/lib/useSingleFlight';
-import {
-  NAME_MAX,
-  ROOM_MAX,
-  validateName,
-  validateRoom,
-  visibleText,
-} from '@/plants/validation';
+import { NAME_MAX, ROOM_MAX, validateName, validateRoom, visibleText } from '@/plants/validation';
 import { colors, radius, spacing, touchTarget, type } from '@/theme/tokens';
 
 const DEFAULT_ROOMS = ['Living room', 'Bedroom', 'Kitchen'];
@@ -29,6 +23,7 @@ export function uniqueRooms(rooms: string[]): string[] {
 }
 
 type Props = {
+  tracking?: boolean;
   visible: boolean;
   // Rooms already used by saved plants.
   rooms: string[];
@@ -40,7 +35,7 @@ type Props = {
 
 // SaveSheet artboard. Lengths are cut by whole characters in onChangeText,
 // not TextInput maxLength, which counts UTF-16 units and can split an emoji.
-export function SaveSheet({ visible, rooms, onSave, onClose, suggestedName }: Props) {
+export function SaveSheet({ visible, rooms, onSave, onClose, suggestedName, tracking }: Props) {
   const [name, setName] = useState(() =>
     suggestedName?.trim() ? limitChars(suggestedName.trim(), NAME_MAX) : DEFAULT_NAME,
   );
@@ -76,7 +71,11 @@ export function SaveSheet({ visible, rooms, onSave, onClose, suggestedName }: Pr
         <Text accessibilityRole="header" style={[type.sheetTitle, styles.title]}>
           Save to My Plants?
         </Text>
-        <Text style={[type.caption, styles.muted]}>Keep this diagnosis with your plant.</Text>
+        <Text style={[type.caption, styles.muted]}>
+          {tracking
+            ? 'Keep your recovery log with this plant. Follow-ups appear in Today.'
+            : 'Keep this diagnosis with your plant.'}
+        </Text>
       </View>
 
       <View style={styles.field}>

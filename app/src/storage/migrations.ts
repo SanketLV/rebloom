@@ -59,6 +59,8 @@ export const MIGRATIONS: string[] = [
   `
   UPDATE scans SET status = 'ready' WHERE plant_id IS NULL AND status = 'done' AND deleted_at IS NULL;
   `,
+  // 4: the journal shares the owning scan's lifetime. Existing plants have no recorded action.
+  'ALTER TABLE scans ADD COLUMN recovery TEXT;',
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

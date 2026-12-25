@@ -106,6 +106,18 @@ describe('while a "No" is still being stored', () => {
   });
 });
 
+test('the first care entry and the new plant commit together or both roll back', async () => {
+  const real = { ...result, diagnoserId: 'kindwise-v1', candidates: [{ conditionId: 'overwatering' as const, confidence: 0.8 }] };
+  const current = state({ diagnosis: real, result: real });
+  await db.execAsync("CREATE TEMP TRIGGER fail_log BEFORE UPDATE OF recovery ON scans BEGIN SELECT RAISE(ABORT, 'full'); END;");
+  await expect(saveAsPlant(db, current, { name: 'Fern', room: null }, {
+    ...options(), firstVisit: 'wet',
+  })).rejects.toThrow(/full/);
+  expect(await count(db, 'plants')).toBe(0);
+  expect(await count(db, 'scans')).toBe(0);
+  expect(fakeFs.has(storedPhoto)).toBe(false);
+});
+
 test('saving a plant stores the photo, the plant and its scan', async () => {
   const out = await saveAsPlant(db, state(), { name: 'Fern', room: 'Kitchen' }, options());
   expect(out).toEqual({ plantId: 'id-1', photoStored: true, persisted: true });

@@ -9,6 +9,8 @@ import {
   listPlants,
   listRooms,
   listUnfinishedScans,
+  saveVisit,
+  scheduledChecks,
 } from '../plantsRepo';
 import {
   discardScan,
@@ -59,6 +61,23 @@ test('newest plant first, ties broken by id', async () => {
   await insertPlant(db, { id: 'b', name: 'Tie B', room: null }, at(5));
   await insertPlant(db, { id: 'c', name: 'Tie C', room: null }, at(5));
   expect((await listPlants(db)).map((p) => p.id)).toEqual(['c', 'b', 'a']);
+});
+
+test('concurrent check-ins are saved once and old or removed scans leave Today', async () => {
+  const scan = scanFor('p1', 's1', { diagnoserId: 'kindwise-v1' });
+  await insertPlant(db, { id: 'p1', name: 'Fern', room: null }, at(0));
+  await persistScan(db, scan, at(1));
+  const save = () => saveVisit(db, 'p1', 's1', null, 'wet', at(2));
+  const results = await Promise.allSettled([save(), save()]);
+  expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+  expect(await scheduledChecks(db, at(3))).toHaveLength(1);
+  const previous = (await getPlantPlan(db, 'p1'))?.recovery ?? null;
+  await persistScan(db, { ...scan, id: 's2' }, at(4));
+  expect(await scheduledChecks(db, at(5))).toEqual([]);
+  await expect(saveVisit(db, 'p1', 's1', previous, 'worse', at(6))).rejects.toThrow();
+  await saveVisit(db, 'p1', 's2', null, 'dry', at(6));
+  await db.runAsync('UPDATE plants SET deleted_at = ? WHERE id = ?', [at(7), 'p1']);
+  expect(await scheduledChecks(db, at(8))).toEqual([]);
 });
 
 test('shows the latest scan of a plant', async () => {
@@ -155,6 +174,8 @@ describe('getPlantPlan', () => {
       at(2),
     );
     expect(await getPlantPlan(db, 'p1')).toEqual({
+      scanId: 's2',
+      recovery: null,
       name: 'Fern',
       photoPath: 'photos/s2.jpg',
       scannedAt: at(2),

@@ -8,8 +8,9 @@ import { isDemoDiagnoser } from '@/diagnosis/confidence';
 import { goBackOr, useAndroidBackOr } from '@/lib/goBack';
 import { photoUri } from '@/photos/photos';
 import { TreatmentFrame, TreatmentPlan } from '@/plants/components/TreatmentPlan';
+import { careContext } from '@/plants/recovery';
 import { treatmentView } from '@/plants/treatmentView';
-import { getPlantPlan, type PlantPlan } from '@/storage/plantsRepo';
+import { getPlantPlan, saveVisit, type PlantPlan } from '@/storage/plantsRepo';
 import { colors, spacing, type } from '@/theme/tokens';
 
 const FAILED = "Couldn't open this plant";
@@ -50,6 +51,16 @@ export default function PlantPlanScreen() {
   }, [load.status]);
 
   if (load.status === 'missing') return <Redirect href="/plants" />;
+  const plan = load.status === 'ready' ? load.plan : null;
+  const context =
+    plan &&
+    careContext(
+      plan.candidate,
+      plan.location,
+      plan.unsure,
+      isDemoDiagnoser(plan.diagnoserId),
+      plan.rejected,
+    );
 
   const retry = () => {
     setLoad({ status: 'loading' });
@@ -60,6 +71,29 @@ export default function PlantPlanScreen() {
     <TreatmentFrame onBack={() => goBackOr('/plants')}>
       {load.status === 'ready' ? (
         <TreatmentPlan
+          recovery={
+            plan && context
+              ? {
+                  context,
+                  journal: plan.recovery,
+                  onConfirm: async (choice) => {
+                    const recovery = await saveVisit(
+                      db,
+                      id,
+                      plan.scanId,
+                      plan.recovery,
+                      choice,
+                      new Date().toISOString(),
+                    );
+                    setLoad((current) =>
+                      current.status === 'ready' && current.plan === plan
+                        ? { status: 'ready', plan: { ...plan, recovery } }
+                        : current,
+                    );
+                  },
+                }
+              : undefined
+          }
           view={treatmentView(
             load.plan.candidate,
             load.plan.treatment,

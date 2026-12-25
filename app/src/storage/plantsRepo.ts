@@ -1,6 +1,8 @@
+import { isDemoDiagnoser } from '@/diagnosis/confidence';
 import { treatmentFrom } from '@/diagnosis/kindwiseMap';
 import { isRejected } from '@/diagnosis/rejection';
 import type { Answer, Candidate, Treatment } from '@/diagnosis/types';
+import { careContext, nextVisit, recordVisit } from '@/plants/recovery';
 
 import type { Db } from './db';
 import { answersFrom, parseCandidates, parseJson, type ScanStatus } from './scansRepo';
@@ -84,6 +86,8 @@ export async function listPlants(db: Db): Promise<PlantSummary[]> {
 
 // What the treatment plan of a saved plant is built from.
 export type PlantPlan = {
+  scanId: string;
+  recovery: string | null;
   name: string;
   photoPath: string;
   scannedAt: string;
@@ -100,6 +104,8 @@ export type PlantPlan = {
 // Null when there is nothing to show: unknown or removed plant, no scan, or an unreadable result.
 export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null> {
   const row = await db.getFirstAsync<{
+    scan_id: string;
+    recovery: string | null;
     name: string;
     photo_path: string;
     created_at: string;
@@ -110,7 +116,7 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     verdict: string | null;
     answers: string | null;
   }>(
-    `SELECT p.name, s.photo_path, s.created_at, s.diagnoser_id, s.final_result, s.treatment,
+    `SELECT p.name, s.id AS scan_id, s.recovery, s.photo_path, s.created_at, s.diagnoser_id, s.final_result, s.treatment,
        s.low_confidence, f.verdict, s.answers
      FROM plants p
      JOIN scans s ON s.id = (${LATEST_SCAN})
@@ -122,6 +128,8 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
   const candidate = candidates[0];
   if (!row || !candidate) return null;
   return {
+    scanId: row.scan_id,
+    recovery: row.recovery,
     name: row.name,
     photoPath: row.photo_path,
     scannedAt: row.created_at,
@@ -133,6 +141,90 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     rejected: isRejected(candidates, row.verdict === 'no'),
     location: answersFrom(parseJson(row.answers)).location,
   };
+}
+
+export async function saveVisit(
+  db: Db,
+  plantId: string,
+  scanId: string,
+  previous: string | null,
+  choice: string,
+  at: string,
+): Promise<string> {
+  const plan = await getPlantPlan(db, plantId);
+  if (!plan || plan.scanId !== scanId || plan.recovery !== previous) throw new Error('Stale plan');
+  const ctx = careContext(
+    plan.candidate,
+    plan.location,
+    plan.unsure,
+    isDemoDiagnoser(plan.diagnoserId),
+    plan.rejected,
+  );
+  if (!ctx) throw new Error('Ineligible plan');
+  const recovery = recordVisit(ctx, previous, choice, at);
+  // A late write from a previous screen must never replace someone else's check-in.
+  const result = await db.runAsync(
+    `UPDATE scans SET recovery = ?, updated_at = ?
+     WHERE id = ? AND plant_id = ? AND deleted_at IS NULL AND recovery IS ?
+     AND id = (SELECT (${LATEST_SCAN}) FROM plants p WHERE p.id = ? AND p.deleted_at IS NULL)`,
+    [recovery, at, scanId, plantId, previous, plantId],
+  );
+  if (result.changes !== 1) throw new Error('Stale check-in');
+  return recovery;
+}
+
+export type ScheduledCheck = {
+  id: string;
+  name: string;
+  photoPath: string;
+  dueAt: string;
+  watch: string;
+};
+
+export async function scheduledChecks(db: Db, now: string): Promise<ScheduledCheck[]> {
+  const rows = await db.getAllAsync<{
+    id: string;
+    name: string;
+    photo_path: string;
+    final_result: string;
+    answers: string;
+    low_confidence: number;
+    diagnoser_id: string;
+    recovery: string;
+    verdict: string | null;
+  }>(
+    `SELECT p.id, p.name, s.photo_path, s.final_result, s.answers, s.low_confidence,
+      s.diagnoser_id, s.recovery, f.verdict FROM plants p
+     JOIN scans s ON s.id = (${LATEST_SCAN})
+     LEFT JOIN scan_feedback f ON f.scan_id = s.id AND f.deleted_at IS NULL
+     WHERE p.deleted_at IS NULL AND s.recovery IS NOT NULL`,
+    [],
+  );
+  return rows
+    .flatMap((row) => {
+      const candidates = parseCandidates(row.final_result);
+      if (!candidates.length) return [];
+      const ctx = careContext(
+        candidates[0],
+        answersFrom(parseJson(row.answers)).location,
+        row.low_confidence !== 0,
+        isDemoDiagnoser(row.diagnoser_id),
+        isRejected(candidates, row.verdict === 'no'),
+      );
+      const visit = ctx && nextVisit(ctx, row.recovery, now);
+      return visit?.dueAt
+        ? [
+            {
+              id: row.id,
+              name: row.name,
+              photoPath: row.photo_path,
+              dueAt: visit.dueAt,
+              watch: visit.hint,
+            },
+          ]
+        : [];
+    })
+    .sort((a, b) => a.dueAt.localeCompare(b.dueAt));
 }
 
 // Rooms already used, for the Save sheet's chips.

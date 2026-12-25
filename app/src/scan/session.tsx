@@ -44,6 +44,8 @@ export type ScanState = {
 
 export type ScanSession = {
   state: ScanState;
+  // One request for the Result screen's save sheet, consumed when it regains focus.
+  pendingVisitRef: { current: { scanId: string; choice: string } | null };
   startScan(sourceUri: string): void;
   setPrepared(photo: PreparedPhoto): void;
   setDiagnosis(diagnosis: Diagnosis): void;
@@ -113,6 +115,7 @@ type Props = {
 
 export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) {
   const [state, setState] = useState(emptyScan);
+  const pendingVisitRef = useRef<ScanSession['pendingVisitRef']['current']>(null);
   // The latest state for event handlers and cleanup, which can run before a re-render.
   const latest = useRef<ScanState>(null);
   const discardRef = useRef(onDiscard);
@@ -139,6 +142,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
 
   const session: ScanSession = {
     state,
+    pendingVisitRef,
     startScan(sourceUri) {
       update((current) => {
         deleteTempFiles(current);

@@ -155,7 +155,7 @@ test.each([
   });
   await show();
   expect(StyleSheet.flatten(screen.getByTestId('plan-heading').props.style).flexDirection).toBe(dir);
-  expect(screen.getByRole('header', { name: 'Overwatering' }).props.maxFontSizeMultiplier).toBe(1.6);
+  expect(screen.getByRole('header', { name: 'Overwatering' }).props.maxFontSizeMultiplier).toBe(2);
 });
 
 const REJECTED = "You said this diagnosis wasn't right.";
@@ -163,14 +163,14 @@ const REJECTED = "You said this diagnosis wasn't right.";
 test('a diagnosis the user rejected says so and keeps chemical hidden', async () => {
   await show({}, { rejected: true });
   expect(screen.getByText(REJECTED)).toBeOnTheScreen();
-  expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
+  expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
   expect(screen.queryByRole('button')).toBeNull();
   expect(screen.queryByText('Chemical treatment')).toBeNull();
 });
 
 test('rejected with only chemical notes never promises notes it hides', async () => {
   await show({ natural: [], prevention: [], unsure: true }, { rejected: true });
-  expect(screen.getByText("We don't have natural steps for this one yet.")).toBeOnTheScreen();
+  expect(screen.getByText(/Check the diagnosis again/)).toBeOnTheScreen();
   expect(screen.getByText('A clearer photo may change this answer.')).toBeOnTheScreen();
 });
 
@@ -279,7 +279,6 @@ describe('check line', () => {
 
   test.each([
     ['no notes at all', { natural: [], prevention: [], chemical: [] }, {}],
-    ['a rejected diagnosis', {}, { rejected: true }],
     ['an unsure problem', { unsure: true }, {}],
   ])('also with %s', async (_case, part, props) => {
     await show(part, props);

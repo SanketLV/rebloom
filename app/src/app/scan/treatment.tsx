@@ -6,6 +6,7 @@ import { isRejected } from '@/diagnosis/rejection';
 import type { Diagnosis } from '@/diagnosis/types';
 import { goBackOr, useAndroidBackOr } from '@/lib/goBack';
 import { TreatmentFrame, TreatmentPlan } from '@/plants/components/TreatmentPlan';
+import { careContext } from '@/plants/recovery';
 import { treatmentView } from '@/plants/treatmentView';
 import { useScanSession } from '@/scan/session';
 
@@ -17,25 +18,38 @@ function speciesLine(result: Diagnosis): string | null {
 
 // The plan for the scan on screen; a saved plant's plan is /plant/[id].
 export default function TreatmentScreen() {
-  const { diagnosis, result, photo, rejected = false, scannedAt, answers } = useScanSession().state;
+  const { state, pendingVisitRef } = useScanSession();
+  const { diagnosis, result, photo, rejected = false, scannedAt, answers } = state;
   useAndroidBackOr('/plants');
   // A deep link or a restart has no scan to show.
   if (!result || result.candidates.length === 0) return <Redirect href="/plants" />;
+  const declined = isRejected(result.candidates, rejected);
+  const demo = isDemoDiagnoser(result.diagnoserId);
+  const unsure = isUnsure(result, diagnosis);
+  const context = careContext(result.candidates[0], answers.location, unsure, demo, declined);
 
   return (
     <TreatmentFrame onBack={() => goBackOr('/plants')}>
       <TreatmentPlan
-        view={treatmentView(
-          result.candidates[0],
-          result.treatment,
-          isUnsure(result, diagnosis),
-          answers.location,
-        )}
+        view={treatmentView(result.candidates[0], result.treatment, unsure, answers.location)}
         photoUri={photo?.uri ?? null}
         subject={speciesLine(result)}
         scannedAt={scannedAt}
-        demo={isDemoDiagnoser(result.diagnoserId)}
-        rejected={isRejected(result.candidates, rejected)}
+        demo={demo}
+        rejected={declined}
+        recovery={
+          context
+            ? {
+                context,
+                journal: null,
+                fresh: true,
+                onConfirm: async (choice) => {
+                  pendingVisitRef.current = { scanId: state.scanId, choice };
+                  goBackOr('/scan/result');
+                },
+              }
+            : undefined
+        }
       />
     </TreatmentFrame>
   );

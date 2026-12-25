@@ -25,7 +25,7 @@ test('creates plants, scans and scan_feedback and sets user_version', async () =
   expect(await db.getFirstAsync('PRAGMA user_version', [])).toEqual({
     user_version: SCHEMA_VERSION,
   });
-  expect(SCHEMA_VERSION).toBe(3);
+  expect(SCHEMA_VERSION).toBe(4);
 });
 
 test('every table has a TEXT id primary key, timestamps and a soft-delete column', async () => {
@@ -64,6 +64,7 @@ test('scans has the columns the spec lists', async () => {
     'question_answer',
     'status',
     'owner_id',
+    'recovery',
   ]);
 });
 
@@ -147,6 +148,7 @@ test('scans saved under version 1 survive migration 2 unchanged, as done', async
     question_answer: null,
     status: 'done',
     owner_id: null,
+    recovery: null,
   });
 });
 
@@ -197,9 +199,19 @@ test('property: migration 3 changes only the status of live, plant-less, done sc
       const hidden = (r: Record<string, unknown>) =>
         r.status === 'done' && r.plant_id === null && r.deleted_at === null;
       expect(await all(db)).toEqual(
-        before.map((r) => (hidden(r) ? { ...r, status: 'ready' } : r)),
+        before.map((r) => ({ ...r, status: hidden(r) ? 'ready' : r.status, recovery: null })),
       );
     }),
     { numRuns: 200 },
   );
 }, 60_000);
+
+test('v3 scans survive with no assumed treatment history', async () => {
+  const db = await atVersion2();
+  await db.execAsync(MIGRATIONS[2]);
+  await db.execAsync('PRAGMA user_version = 3');
+  await seed(db, [{ plant: 'p1', status: 'done', deleted: null }]);
+  const [before] = await all(db);
+  await migrate(db);
+  expect(await all(db)).toEqual([{ ...before, recovery: null }]);
+});

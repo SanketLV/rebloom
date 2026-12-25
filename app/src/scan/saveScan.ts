@@ -7,7 +7,7 @@ import type { Answers, Diagnosis, PreparedPhoto, QuestionAnswer } from '@/diagno
 import { deleteStoredPhoto, persistPhoto } from '@/photos/photos';
 import { validateName, validateRoom } from '@/plants/validation';
 import type { Db } from '@/storage/db';
-import { insertPlant, plantOfScan, updatePlant } from '@/storage/plantsRepo';
+import { insertPlant, plantOfScan, saveVisit, updatePlant } from '@/storage/plantsRepo';
 import {
   discardScan,
   getScan,
@@ -115,7 +115,7 @@ export async function saveAsPlant(
   db: Db,
   state: ScanState,
   input: { name: string; room: string | null },
-  { now = isoNow, newId = randomUUID }: Options = {},
+  { now = isoNow, newId = randomUUID, firstVisit }: Options & { firstVisit?: string } = {},
 ): Promise<Saved & { plantId: string }> {
   const name = validateName(input.name);
   if (!name.ok) throw new Error(`Invalid plant name: ${name.reason}`);
@@ -133,6 +133,7 @@ export async function saveAsPlant(
       const plant = { id: plantId, name: name.value, room: room?.value ?? null };
       await (existing ? updatePlant : insertPlant)(db, plant, at);
       await persistScan(db, scanInput(current, photoPath, plantId), at);
+      if (firstVisit) await saveVisit(db, plantId, current.scanId, null, firstVisit, at);
     });
     return { plantId, photoStored: true, persisted: true };
   });

@@ -63,6 +63,8 @@ export default function ResultScreen() {
   // A fresh feedback sheet each time it opens.
   const [feedbackKey, setFeedbackKey] = useState(0);
   const [rooms, setRooms] = useState<string[]>([]);
+  const [firstVisit, setFirstVisit] = useState<string>();
+  const { pendingVisitRef } = session;
   const { diagnosis, result, photo, answers, stage } = session.state;
 
   // One pushed screen per tap, even a double one. Cleared when Result is shown again.
@@ -70,7 +72,14 @@ export default function ResultScreen() {
   useFocusEffect(
     useCallback(() => {
       opening.current = false;
-    }, []),
+      const visit = pendingVisitRef.current;
+      pendingVisitRef.current = null;
+      if (visit && visit.scanId === session.state.scanId) {
+        setFirstVisit(visit.choice);
+        setSheet('save');
+        listRooms(db).then(setRooms, () => setRooms([]));
+      }
+    }, [db, pendingVisitRef, session.state.scanId]),
   );
 
   // False once Result is closed (a retake), not while another screen covers it.
@@ -121,6 +130,7 @@ export default function ResultScreen() {
   };
 
   const openSave = () => {
+    setFirstVisit(undefined);
     setSheet('save');
     listRooms(db).then(setRooms, () => setRooms([]));
   };
@@ -133,7 +143,7 @@ export default function ResultScreen() {
   // Close the whole scan and land on My Plants; Back there won't reopen it.
   const savePlant = async (plant: { name: string; room: string | null }) => {
     const saved = session.state;
-    await saveAsPlant(db, saved, plant);
+    await saveAsPlant(db, saved, plant, { firstVisit });
     session.markPhotoStored(saved.scanId);
     session.markPersisted(saved.scanId);
     // The sheet stays open while saving, but a link can still close this screen: then leave the user
@@ -318,6 +328,7 @@ export default function ResultScreen() {
 
       <SaveSheet
         visible={sheet === 'save'}
+        tracking={!!firstVisit}
         rooms={rooms}
         suggestedName={suggestedName(result)}
         onSave={savePlant}
