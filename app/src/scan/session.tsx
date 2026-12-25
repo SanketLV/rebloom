@@ -38,6 +38,8 @@ export type ScanState = {
   stage: ScanStage;
   // The user answered "No" to "Was this right?". Only the treatment plan reads it.
   rejected?: boolean;
+  // When the photo was taken (UTC ISO), so the treatment plan can say which scan it is from.
+  scannedAt?: string;
 };
 
 export type ScanSession = {
@@ -72,6 +74,7 @@ export type ScanSession = {
     answers?: Answers;
     questionAnswer?: QuestionAnswer;
     rejected?: boolean;
+    scannedAt?: string;
   }): void;
 };
 
@@ -143,7 +146,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
         if (current.stage === 'pending' && !current.diagnosis) {
           discardRef.current?.(current.scanId);
         }
-        return { ...emptyScan(), sourceUri };
+        return { ...emptyScan(), sourceUri, scannedAt: new Date().toISOString() };
       });
     },
     setPrepared(photo) {
@@ -210,7 +213,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
         return { ...current, stage: 'none', persisted: false, photoStored: false };
       });
     },
-    resume({ scanId, photo, diagnosis, answers = {}, questionAnswer, rejected }) {
+    resume({ scanId, photo, diagnosis, answers = {}, questionAnswer, rejected, scannedAt }) {
       // Answered before: the result is ready to show.
       const answered = Object.keys(answers).length > 0 || questionAnswer !== undefined;
       update((current) => {
@@ -223,6 +226,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
           answers,
           questionAnswer,
           rejected,
+          scannedAt,
           result: diagnosis && answered ? rerank(diagnosis, answers, questionAnswer) : null,
           persisted: true,
           photoStored: true,

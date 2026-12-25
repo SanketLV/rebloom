@@ -37,6 +37,21 @@ async function setup() {
   return { ...hook, session: () => hook.result.current };
 }
 
+test('a new scan is dated at the shutter, a retake dates again', async () => {
+  jest.useFakeTimers({ now: new Date('2026-12-19T08:00:00.000Z') });
+  try {
+    const { session } = await setup();
+    expect(session().state.scannedAt).toBeUndefined();
+    await act(async () => session().startScan(shot('a')));
+    expect(session().state.scannedAt).toBe('2026-12-19T08:00:00.000Z');
+    jest.setSystemTime(new Date('2026-12-19T08:02:00.000Z'));
+    await act(async () => session().startScan(shot('b')));
+    expect(session().state.scannedAt).toBe('2026-12-19T08:02:00.000Z');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('starts empty', async () => {
   const { session } = await setup();
   expect(session().state).toMatchObject({
@@ -390,6 +405,14 @@ describe('Kindwise scans', () => {
     await act(async () => session().resume({ scanId: 's9', photo, diagnosis: kw }));
     await unmount();
     expect(onDiscard).not.toHaveBeenCalled();
+  });
+
+  test('resume keeps when the stored scan was taken', async () => {
+    const { session } = await setup();
+    const photo = { uri: 'file:///document/photos/s9.jpg', width: 0, height: 0, sizeBytes: 0 };
+    const scannedAt = '2026-12-07T09:00:00.000Z';
+    await act(async () => session().resume({ scanId: 's9', photo, diagnosis: kw, scannedAt }));
+    expect(session().state.scannedAt).toBe(scannedAt);
   });
 
   test('resume without a result is a pending scan to send again', async () => {
