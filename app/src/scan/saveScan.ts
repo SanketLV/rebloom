@@ -55,6 +55,7 @@ function scanInput(state: ScanState, photoPath: string, plantId: string | null):
   assertSavable(state);
   return {
     id: state.scanId,
+    scannedAt: state.scannedAt,
     plantId,
     photoPath,
     diagnoserId: state.diagnosis.diagnoserId,
@@ -192,7 +193,7 @@ export async function beginPendingScan(
   scanId: string,
   diagnoserId: string,
   photo: PreparedPhoto,
-  { now = isoNow }: Options = {},
+  { now = isoNow, scannedAt }: Options & { scannedAt?: string } = {},
 ): Promise<void> {
   // The account the photo goes out with: made now, so the row can name it (review #2).
   const session = await ensureScanSession();
@@ -200,7 +201,7 @@ export async function beginPendingScan(
   return serializeSave(async () => {
     const { path, created } = await persistPhoto(photo.uri, scanId);
     try {
-      await insertPendingScan(db, { id: scanId, photoPath: path, diagnoserId, ownerId }, now());
+      await insertPendingScan(db, { id: scanId, photoPath: path, diagnoserId, ownerId, scannedAt }, now());
     } catch (error) {
       if (created) deleteStoredPhoto(path);
       throw error;

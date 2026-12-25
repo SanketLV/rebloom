@@ -17,6 +17,7 @@ import type { Db } from './db';
 import { QUESTIONS } from '@/diagnosis/questions';
 
 export type ScanInput = {
+  scannedAt?: string;
   id: string;
   plantId: string | null;
   // Relative to the document folder, e.g. photos/<id>.jpg.
@@ -165,7 +166,7 @@ export async function persistScan(db: Db, scan: ScanInput, now: string): Promise
       jsonOrNull(scan.kindwiseQuestion),
       scan.questionAnswer ?? null,
       scan.plantId === null ? 'ready' : 'done',
-      now,
+      scan.scannedAt ?? now,
       now,
     ],
   );
@@ -177,14 +178,14 @@ export async function persistScan(db: Db, scan: ScanInput, now: string): Promise
 // was sent).
 export async function insertPendingScan(
   db: Db,
-  scan: { id: string; photoPath: string; diagnoserId: string; ownerId?: string | null },
+  scan: { id: string; photoPath: string; diagnoserId: string; ownerId?: string | null; scannedAt?: string },
   now: string,
 ): Promise<void> {
   await db.runAsync(
     `INSERT INTO scans (id, plant_id, photo_path, diagnoser_id, model_result, answers, final_result, low_confidence, status, owner_id, created_at, updated_at)
      VALUES (?, NULL, ?, ?, '[]', '{}', '[]', 1, 'pending', ?, ?, ?)
      ON CONFLICT(id) DO NOTHING`,
-    [scan.id, scan.photoPath, scan.diagnoserId, scan.ownerId ?? null, now, now],
+    [scan.id, scan.photoPath, scan.diagnoserId, scan.ownerId ?? null, scan.scannedAt ?? now, now],
   );
 }
 

@@ -77,7 +77,7 @@ export default function AnalyzingScreen() {
       ? undefined
       : state.stage === 'none'
         ? async (photo: PreparedPhoto) => {
-            await beginPendingScan(db, scanId, diagnoser.id, photo);
+            await beginPendingScan(db, scanId, diagnoser.id, photo, { scannedAt: state.scannedAt });
             session.markPending(scanId);
           }
         : () => claimPendingScan(db, scanId);

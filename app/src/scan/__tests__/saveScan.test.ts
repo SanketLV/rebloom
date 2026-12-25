@@ -65,6 +65,29 @@ beforeEach(async () => {
   ids = 0;
 });
 
+const BEFORE_MIDNIGHT = '2026-12-24T23:59:00.000Z';
+const AFTER_MIDNIGHT = '2026-12-25T00:01:00.000Z';
+
+test('a direct save after midnight preserves the scan time', async () => {
+  await saveAsPlant(db, state({ scannedAt: BEFORE_MIDNIGHT }), { name: 'Fern', room: null }, {
+    ...options(), now: () => AFTER_MIDNIGHT,
+  });
+  expect((await getScan(db, 'scan-1'))?.createdAt).toBe(BEFORE_MIDNIGHT);
+  const row = await db.getFirstAsync<{ updated_at: string }>('SELECT updated_at FROM scans WHERE id = ?', ['scan-1']);
+  expect(row?.updated_at).toBe(AFTER_MIDNIGHT);
+});
+
+test('a pending scan persisted after midnight resumes and saves with its original time', async () => {
+  const { beginPendingScan } = jest.requireActual('../saveScan') as typeof import('../saveScan');
+  const scan = state({ scannedAt: BEFORE_MIDNIGHT });
+  if (!scan.photo) throw new Error('Missing test photo');
+  const saveOptions = { ...options(), now: () => AFTER_MIDNIGHT, scannedAt: scan.scannedAt };
+  await beginPendingScan(db, scan.scanId, 'kindwise-v1', scan.photo, saveOptions);
+  expect((await getScan(db, scan.scanId))?.createdAt).toBe(BEFORE_MIDNIGHT);
+  await saveAsPlant(db, scan, { name: 'Fern', room: null }, saveOptions);
+  expect((await getScan(db, scan.scanId))?.createdAt).toBe(BEFORE_MIDNIGHT);
+});
+
 // PR #52 break-test: the user can go on while a "No" is still being stored.
 describe('while a "No" is still being stored', () => {
   const no = { verdict: 'no', userGuess: 'something_else' } as const;
