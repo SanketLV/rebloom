@@ -21,7 +21,7 @@ import {
   type Verdict,
 } from '@/storage/scansRepo';
 
-import type { ScanState } from './session';
+import type { ConfirmedRecoveryAction, ScanState } from './session';
 
 type Options = { now?: () => string; newId?: () => string };
 type Saved = { photoStored: true; persisted: true };
@@ -115,7 +115,7 @@ export async function saveAsPlant(
   db: Db,
   state: ScanState,
   input: { name: string; room: string | null },
-  { now = isoNow, newId = randomUUID, firstVisit }: Options & { firstVisit?: string } = {},
+  { now = isoNow, newId = randomUUID, firstVisit }: Options & { firstVisit?: ConfirmedRecoveryAction } = {},
 ): Promise<Saved & { plantId: string }> {
   const name = validateName(input.name);
   if (!name.ok) throw new Error(`Invalid plant name: ${name.reason}`);
@@ -133,7 +133,9 @@ export async function saveAsPlant(
       const plant = { id: plantId, name: name.value, room: room?.value ?? null };
       await (existing ? updatePlant : insertPlant)(db, plant, at);
       await persistScan(db, scanInput(current, photoPath, plantId), at);
-      if (firstVisit) await saveVisit(db, plantId, current.scanId, null, firstVisit, at);
+      if (firstVisit) {
+        await saveVisit(db, plantId, current.scanId, null, firstVisit.choice, firstVisit.confirmedAt, at);
+      }
     });
     return { plantId, photoStored: true, persisted: true };
   });

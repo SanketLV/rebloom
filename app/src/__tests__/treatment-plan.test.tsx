@@ -158,12 +158,15 @@ describe('from a scan result', () => {
     const view = await reachResult();
     await openPlan(view, 'See treatment plan');
     await fireEvent.press(screen.getByRole('button', { name: 'Stays wet or puddles form' }));
+    const confirmed = Date.now();
     await fireEvent.press(screen.getByRole('button', { name: 'I did this' }));
     await screen.findByText(/Keep your recovery log/);
+    jest.setSystemTime(confirmed + 86_400_000);
     await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
     await waitFor(() => expect(view).toHavePathname('/plants'));
     const [check] = await plantsRepo.scheduledChecks(mockSqlite.db(), new Date().toISOString());
     expect(check && 'watch' in check ? check.watch : null).toMatch(/draining/);
+    expect(check.dueAt).toBe(new Date(confirmed + 2 * 86_400_000).toISOString());
     expect(mockDiagnose).toHaveBeenCalledTimes(1);
   });
 

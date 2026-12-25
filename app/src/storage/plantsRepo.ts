@@ -150,6 +150,7 @@ export async function saveVisit(
   previous: string | null,
   choice: string,
   at: string,
+  updatedAt = at,
 ): Promise<string> {
   const plan = await getPlantPlan(db, plantId);
   if (!plan || plan.scanId !== scanId || plan.recovery !== previous) throw new Error('Stale plan');
@@ -167,7 +168,7 @@ export async function saveVisit(
     `UPDATE scans SET recovery = ?, updated_at = ?
      WHERE id = ? AND plant_id = ? AND deleted_at IS NULL AND recovery IS ?
      AND id = (SELECT (${LATEST_SCAN}) FROM plants p WHERE p.id = ? AND p.deleted_at IS NULL)`,
-    [recovery, at, scanId, plantId, previous, plantId],
+    [recovery, updatedAt, scanId, plantId, previous, plantId],
   );
   if (result.changes !== 1) throw new Error('Stale check-in');
   return recovery;

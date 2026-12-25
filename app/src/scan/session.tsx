@@ -42,10 +42,12 @@ export type ScanState = {
   scannedAt?: string;
 };
 
+export type ConfirmedRecoveryAction = { choice: string; confirmedAt: string };
+
 export type ScanSession = {
   state: ScanState;
   // One request for the Result screen's save sheet, consumed when it regains focus.
-  pendingVisitRef: { current: { scanId: string; choice: string } | null };
+  pendingVisitRef: { current: (ConfirmedRecoveryAction & { scanId: string }) | null };
   startScan(sourceUri: string): void;
   setPrepared(photo: PreparedPhoto): void;
   setDiagnosis(diagnosis: Diagnosis): void;

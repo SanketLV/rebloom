@@ -44,7 +44,11 @@ export default function TreatmentScreen() {
                 journal: null,
                 fresh: true,
                 onConfirm: async (choice) => {
-                  pendingVisitRef.current = { scanId: state.scanId, choice };
+                  pendingVisitRef.current = {
+                    scanId: state.scanId,
+                    choice,
+                    confirmedAt: new Date().toISOString(),
+                  };
                   goBackOr('/scan/result');
                 },
               }

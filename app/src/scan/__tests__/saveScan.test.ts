@@ -111,7 +111,7 @@ test('the first care entry and the new plant commit together or both roll back',
   const current = state({ diagnosis: real, result: real });
   await db.execAsync("CREATE TEMP TRIGGER fail_log BEFORE UPDATE OF recovery ON scans BEGIN SELECT RAISE(ABORT, 'full'); END;");
   await expect(saveAsPlant(db, current, { name: 'Fern', room: null }, {
-    ...options(), firstVisit: 'wet',
+    ...options(), firstVisit: { choice: 'wet', confirmedAt: NOW },
   })).rejects.toThrow(/full/);
   expect(await count(db, 'plants')).toBe(0);
   expect(await count(db, 'scans')).toBe(0);

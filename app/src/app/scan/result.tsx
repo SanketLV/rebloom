@@ -18,7 +18,7 @@ import { DemoTag } from '@/scan/components/DemoTag';
 import { FeedbackSheet } from '@/scan/components/FeedbackSheet';
 import { SaveSheet } from '@/scan/components/SaveSheet';
 import { saveAsPlant, saveFeedback } from '@/scan/saveScan';
-import { useScanSession } from '@/scan/session';
+import { type ConfirmedRecoveryAction, useScanSession } from '@/scan/session';
 import { listRooms } from '@/storage/plantsRepo';
 import { colors, radius, spacing, touchTarget, type } from '@/theme/tokens';
 
@@ -63,7 +63,7 @@ export default function ResultScreen() {
   // A fresh feedback sheet each time it opens.
   const [feedbackKey, setFeedbackKey] = useState(0);
   const [rooms, setRooms] = useState<string[]>([]);
-  const [firstVisit, setFirstVisit] = useState<string>();
+  const [firstVisit, setFirstVisit] = useState<ConfirmedRecoveryAction>();
   const { pendingVisitRef } = session;
   const { diagnosis, result, photo, answers, stage } = session.state;
 
@@ -75,7 +75,7 @@ export default function ResultScreen() {
       const visit = pendingVisitRef.current;
       pendingVisitRef.current = null;
       if (visit && visit.scanId === session.state.scanId) {
-        setFirstVisit(visit.choice);
+        setFirstVisit(visit);
         setSheet('save');
         listRooms(db).then(setRooms, () => setRooms([]));
       }
