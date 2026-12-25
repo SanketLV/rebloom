@@ -18,7 +18,7 @@ import { ProfileIcon } from '@/components/icons';
 import { photoUri } from '@/photos/photos';
 import { formatCheck } from '@/plants/formatDay';
 import { useCheckTime } from '@/plants/useCheckTime';
-import { scheduledChecks, type ScheduledCheck } from '@/storage/plantsRepo';
+import { scheduledChecks, type ScheduledCheck, type UnreadableCheck } from '@/storage/plantsRepo';
 import { colors, radius, spacing, type } from '@/theme/tokens';
 
 export default function TodayScreen() {
@@ -27,7 +27,7 @@ export default function TodayScreen() {
   const insets = useSafeAreaInsets();
   const now = useCheckTime();
   const opening = useRef(false);
-  const [checks, setChecks] = useState<ScheduledCheck[] | 'failed' | 'loading'>('loading');
+  const [checks, setChecks] = useState<(ScheduledCheck | UnreadableCheck)[] | 'failed' | 'loading'>('loading');
   const [attempt, setAttempt] = useState(0);
   useFocusEffect(
     useCallback(() => {
@@ -45,8 +45,13 @@ export default function TodayScreen() {
           (rows) => {
             if (!active) return;
             setChecks(rows);
-            if (rows.length)
-              AccessibilityInfo.announceForAccessibility(`Planned check-ins, ${rows.length}`);
+            const unreadable = rows.filter((row) => row.dueAt === null).length;
+            if (rows.length) {
+              AccessibilityInfo.announceForAccessibility(
+                `Planned check-ins, ${rows.length - unreadable}.` +
+                  (unreadable ? ` Couldn’t read ${unreadable} recovery logs.` : ''),
+              );
+            }
           },
           () => {
             if (!active) return;
@@ -61,6 +66,13 @@ export default function TodayScreen() {
       };
     }, [db, attempt]),
   );
+
+  const planned = Array.isArray(checks) ? checks.filter((item) => item.dueAt !== null) : [];
+  const openPlant = (id: string) => {
+    if (opening.current) return;
+    opening.current = true;
+    router.push({ pathname: '/plant/[id]', params: { id } });
+  };
 
   return (
     <ScrollView
@@ -105,9 +117,24 @@ export default function TodayScreen() {
       ) : (
         <>
           <Text accessibilityLiveRegion="polite" style={[type.body, styles.muted]}>
-            {checks.filter((item) => item.dueAt <= now).length} due now · {checks.length} planned
+            {planned.filter((item) => item.dueAt <= now).length} due now · {planned.length} planned
           </Text>
           {checks.map((item) => {
+            if (item.dueAt === null) {
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.name}, couldn’t read recovery log. Open plant.`}
+                  onPress={() => openPlant(item.id)}
+                  style={styles.card}>
+                  <Text style={[type.sheetTitle, styles.text]}>{item.name}</Text>
+                  <Text style={[type.body, styles.muted]}>
+                    Couldn’t read the recovery log. Open this plant to see what to do next.
+                  </Text>
+                </Pressable>
+              );
+            }
             const due = item.dueAt <= now;
             const date = formatCheck(item.dueAt);
             const status = due ? 'Check now' : 'Next check';
@@ -116,11 +143,7 @@ export default function TodayScreen() {
                 key={item.id}
                 accessibilityRole="button"
                 accessibilityLabel={`${item.name}, ${status}, ${date}. ${item.watch}`}
-                onPress={() => {
-                  if (opening.current) return;
-                  opening.current = true;
-                  router.push({ pathname: '/plant/[id]', params: { id: item.id } });
-                }}
+                onPress={() => openPlant(item.id)}
                 style={({ pressed }) => [
                   styles.card,
                   due && styles.due,

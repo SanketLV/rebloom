@@ -163,7 +163,7 @@ describe('from a scan result', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
     await waitFor(() => expect(view).toHavePathname('/plants'));
     const [check] = await plantsRepo.scheduledChecks(mockSqlite.db(), new Date().toISOString());
-    expect(check.watch).toMatch(/draining/);
+    expect(check && 'watch' in check ? check.watch : null).toMatch(/draining/);
     expect(mockDiagnose).toHaveBeenCalledTimes(1);
   });
 
@@ -536,6 +536,24 @@ describe('from a saved plant', () => {
     finalResult: [NUTRIENT],
     answers: { location },
     treatment: { nd: KINDWISE_NOTES['nutrient deficiency'] },
+  });
+
+  test.each([false, true])('Today surfaces an unreadable log with another check-in present: %s', async (mixed) => {
+    await openMyPlants();
+    await savePlant('p1', ridgeGourd('location_ground'));
+    const db = mockSqlite.db();
+    await db.runAsync('UPDATE scans SET recovery = ? WHERE id = ?', ['{broken', 'scan-p1']);
+    if (mixed) {
+      await savePlant('p2', ridgeGourd('location_ground'));
+      await db.runAsync('UPDATE plants SET name = ? WHERE id = ?', ['Fern', 'p2']);
+      await plantsRepo.saveVisit(db, 'p2', 'scan-p2', null, 'wet', NOW);
+    }
+    await fireEvent.press(await screen.findByRole('tab', { name: 'Today' }));
+    const unreadable = await screen.findByRole('button', { name: /Turiya.*couldn’t read/i });
+    expect(screen.queryByText('No check-ins planned')).toBeNull();
+    if (mixed) expect(screen.getByRole('button', { name: /Fern.*check/i })).toBeOnTheScreen();
+    await fireEvent.press(unreadable);
+    expect(await screen.findByText(/couldn’t read this recovery log/i)).toBeOnTheScreen();
   });
 
   test('offline recovery starts on the saved gourd, survives navigation and stops on worsening', async () => {

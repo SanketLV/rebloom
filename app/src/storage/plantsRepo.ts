@@ -173,15 +173,16 @@ export async function saveVisit(
   return recovery;
 }
 
-export type ScheduledCheck = {
+type CheckPlant = {
   id: string;
   name: string;
   photoPath: string;
-  dueAt: string;
-  watch: string;
 };
 
-export async function scheduledChecks(db: Db, now: string): Promise<ScheduledCheck[]> {
+export type ScheduledCheck = CheckPlant & { dueAt: string; watch: string };
+export type UnreadableCheck = CheckPlant & { dueAt: null };
+
+export async function scheduledChecks(db: Db, now: string): Promise<(ScheduledCheck | UnreadableCheck)[]> {
   const rows = await db.getAllAsync<{
     id: string;
     name: string;
@@ -201,9 +202,10 @@ export async function scheduledChecks(db: Db, now: string): Promise<ScheduledChe
     [],
   );
   return rows
-    .flatMap((row) => {
+    .flatMap<ScheduledCheck | UnreadableCheck>((row) => {
       const candidates = parseCandidates(row.final_result);
-      if (!candidates.length) return [];
+      const plant = { id: row.id, name: row.name, photoPath: row.photo_path };
+      if (!candidates.length) return [{ ...plant, dueAt: null }];
       const ctx = careContext(
         candidates[0],
         answersFrom(parseJson(row.answers)).location,
@@ -212,19 +214,18 @@ export async function scheduledChecks(db: Db, now: string): Promise<ScheduledChe
         isRejected(candidates, row.verdict === 'no'),
       );
       const visit = ctx && nextVisit(ctx, row.recovery, now);
-      return visit?.dueAt
+      if (!visit) return [{ ...plant, dueAt: null }];
+      return visit.dueAt
         ? [
             {
-              id: row.id,
-              name: row.name,
-              photoPath: row.photo_path,
+              ...plant,
               dueAt: visit.dueAt,
               watch: visit.hint,
             },
           ]
         : [];
     })
-    .sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+    .sort((a, b) => (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999'));
 }
 
 // Rooms already used, for the Save sheet's chips.
