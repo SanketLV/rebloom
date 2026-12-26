@@ -14,6 +14,7 @@ import {
   getScan,
   insertPendingScan,
   markReady,
+  markRecoveryVerdict,
   persistScan,
   replaceFeedback,
   saveAnswers,
@@ -116,11 +117,17 @@ export async function saveAsPlant(
 
   return serializeSave(async () => {
     const existing = await plantOfScan(db, state.scanId);
-    const plantId = existing ?? newId();
+    const plantId = existing?.id ?? newId();
     const at = now();
+    const plant = { id: plantId, name: name.value, room: room?.value ?? null };
+    // A reopened copy can have stale answers and a second confirmation. Once care is
+    // recorded, its scan supplies the journal context and the original check-in time.
+    if (existing?.hasRecovery) {
+      await updatePlant(db, plant, at);
+      return { plantId, photoStored: true, persisted: true };
+    }
     const current = await withStoredVerdicts(db, state);
     await withStoredPhoto(db, current, async (photoPath) => {
-      const plant = { id: plantId, name: name.value, room: room?.value ?? null };
       await (existing ? updatePlant : insertPlant)(db, plant, at);
       await persistScan(db, scanInput(current, photoPath, plantId), at);
       if (firstVisit) {
@@ -140,15 +147,17 @@ export async function saveFeedback(
   assertSavable(state);
   return serializeSave(async () => {
     const at = now();
-    const current = await withStoredVerdicts(db, state);
-    await withStoredPhoto(db, current, async (photoPath) => {
+    await withStoredPhoto(db, state, async (photoPath) => {
       const no = feedback.verdict === 'no';
-      const marked = {
-        ...current,
-        diagnosis: markVerdict(current.diagnosis, current.result, no),
-        result: markVerdict(current.result, current.result, no),
-      };
-      await persistScan(db, scanInput(marked, photoPath, null), at);
+      if (!(await markRecoveryVerdict(db, state.scanId, state.result, no, at))) {
+        const current = await withStoredVerdicts(db, state);
+        const marked = {
+          ...current,
+          diagnosis: markVerdict(current.diagnosis, current.result, no),
+          result: markVerdict(current.result, current.result, no),
+        };
+        await persistScan(db, scanInput(marked, photoPath, null), at);
+      }
       await replaceFeedback(
         db,
         {

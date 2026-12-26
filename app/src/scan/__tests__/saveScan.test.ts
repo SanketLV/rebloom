@@ -1,6 +1,6 @@
 import type { Diagnosis } from '@/diagnosis/types';
 import { migrate } from '@/storage/migrations';
-import { getPlantPlan, listPlants, savePlantVisit } from '@/storage/plantsRepo';
+import { getPlantPlan, listPlants, savePlantVisit, scheduledChecks } from '@/storage/plantsRepo';
 import { getScan, persistScan } from '@/storage/scansRepo';
 import { CACHE, DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { createTestDb, type TestDb } from '@/testing/sqljs';
@@ -249,6 +249,77 @@ test('feedback, then changed answers, then save: one scan with the new answers a
 describe('saving one scan as a plant twice', () => {
   const fern = { name: 'Fern', room: 'Kitchen' };
   const monty = { name: 'Monty', room: 'Office' };
+  const careScan = () => {
+    const real = { ...result, diagnoserId: 'kindwise-v1' };
+    return state({
+      diagnosis: real,
+      result: real,
+      answers: { location: 'location_indoor_pot' },
+    });
+  };
+  const careSaveOptions = () => ({
+    ...options(),
+    firstVisit: { choice: 'wet', confirmedAt: NOW },
+  });
+
+  test('resaving with edited answers keeps the original journal and scheduled check readable', async () => {
+    const original = careScan();
+    const { plantId } = await saveAsPlant(db, original, fern, careSaveOptions());
+    const journal = (await getPlantPlan(db, plantId))?.recovery;
+    expect(journal).toEqual(expect.any(String));
+    const edited = { ...original, answers: { location: 'location_ground' } } satisfies ScanState;
+    expect((await saveAsPlant(db, edited, monty, options())).plantId).toBe(plantId);
+    expect(await listPlants(db)).toEqual([expect.objectContaining({ id: plantId, ...monty })]);
+    expect(await getPlantPlan(db, plantId)).toMatchObject({
+      location: 'location_indoor_pot',
+      recovery: journal,
+    });
+    expect(await scheduledChecks(db, NOW)).toEqual([
+      expect.objectContaining({ id: plantId, name: monty.name, dueAt: '2026-10-26T10:00:00.000Z' }),
+    ]);
+  });
+
+  test('saving the same first action twice keeps one plant and the first confirmation time', async () => {
+    const original = careScan();
+    const [first, retry] = await Promise.all([
+      saveAsPlant(db, original, fern, careSaveOptions()),
+      saveAsPlant(db, original, monty, {
+        ...options(),
+        firstVisit: { choice: 'wet', confirmedAt: '2026-10-24T11:00:00.000Z' },
+      }),
+    ]);
+    expect(retry.plantId).toBe(first.plantId);
+    expect(await listPlants(db)).toEqual([expect.objectContaining({ id: first.plantId, ...monty })]);
+    const plan = await getPlantPlan(db, first.plantId);
+    expect(JSON.parse(plan?.recovery ?? '{}')).toMatchObject({
+      events: [{ id: 'wet', at: NOW }],
+    });
+    expect(await scheduledChecks(db, NOW)).toEqual([
+      expect.objectContaining({ id: first.plantId, dueAt: '2026-10-26T10:00:00.000Z' }),
+    ]);
+  });
+
+  test('feedback from a reopened scan marks the shown problem without overwriting recovery context', async () => {
+    const original = careScan();
+    const { plantId } = await saveAsPlant(db, original, fern, careSaveOptions());
+    const edited = {
+      ...original,
+      answers: { location: 'location_ground' },
+      result: { ...diagnosis, diagnoserId: 'kindwise-v1' },
+    } satisfies ScanState;
+    await saveFeedback(db, edited, { verdict: 'no', userGuess: 'something_else' }, options());
+    expect(await getPlantPlan(db, plantId)).toMatchObject({
+      location: 'location_indoor_pot',
+      candidate: { conditionId: 'overwatering' },
+      rejected: false,
+    });
+    expect((await getScan(db, original.scanId))?.diagnosis?.candidates).toContainEqual(
+      expect.objectContaining({ conditionId: 'underwatering', rejected: true }),
+    );
+    expect(await scheduledChecks(db, NOW)).toEqual([
+      expect.objectContaining({ id: plantId, dueAt: '2026-10-26T10:00:00.000Z' }),
+    ]);
+  });
 
   test('keeps one plant, with the last name and room and its diagnosis', async () => {
     const [first, second] = await Promise.all([

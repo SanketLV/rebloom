@@ -22,6 +22,8 @@ Format: `- YYYY-MM-DD: fact. (source)`
 
 ## Gotchas learned the hard way
 
+- 2026-12-26: A scan reopened during a plant save can submit a second save with stale answers or another initial confirmation. Once that scan has a recovery journal, duplicate plant saves update the plant name and room while preserving the scan context and original schedule. (PR #68)
+
 - 2026-12-26: A standalone recovery write on the same SQLite connection can join an open scan transaction and get rolled back after the app reports success. Use the scan save queue for standalone check-ins and keep the initial entry within the plant save transaction. (PR #68)
 
 - 2026-12-05: plant.id rejects `similar_images=false` (only `true` is valid; omit it). The local fake accepted it and hid the bug. Probe a real upstream once before trusting a fake. (PR #38)
