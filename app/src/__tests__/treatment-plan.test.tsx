@@ -163,6 +163,7 @@ describe('from a scan result', () => {
     await screen.findByText(/Keep your recovery log/);
     jest.setSystemTime(confirmed + 86_400_000);
     await fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
+    await editWatering('Every 2–3 days');
     await openPlan(view, 'See treatment plan');
     expect(await screen.findByText('Give excess water a way out')).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Save plant to start tracking' }));
