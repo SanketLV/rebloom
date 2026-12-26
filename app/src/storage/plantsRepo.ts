@@ -5,6 +5,7 @@ import type { Answer, Candidate, Treatment } from '@/diagnosis/types';
 import { careContext, nextVisit, recordVisit } from '@/plants/recovery';
 
 import type { Db } from './db';
+import { serializeSave } from './saveQueue';
 import { answersFrom, parseCandidates, parseJson, type ScanStatus } from './scansRepo';
 
 // The newest scan of plant `p` that hasn't been removed.
@@ -172,6 +173,11 @@ export async function saveVisit(
   );
   if (result.changes !== 1) throw new Error('Stale check-in');
   return recovery;
+}
+
+// Standalone check-ins share the queue with scan saves and removals.
+export function savePlantVisit(...args: Parameters<typeof saveVisit>): ReturnType<typeof saveVisit> {
+  return serializeSave(() => saveVisit(...args));
 }
 
 type CheckPlant = {

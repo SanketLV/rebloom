@@ -10,8 +10,7 @@ import { photoUri } from '@/photos/photos';
 import { TreatmentFrame, TreatmentPlan } from '@/plants/components/TreatmentPlan';
 import { careContext } from '@/plants/recovery';
 import { treatmentView } from '@/plants/treatmentView';
-import { savePlantVisit } from '@/scan/saveScan';
-import { getPlantPlan, type PlantPlan } from '@/storage/plantsRepo';
+import { getPlantPlan, savePlantVisit, type PlantPlan } from '@/storage/plantsRepo';
 import { colors, spacing, type } from '@/theme/tokens';
 
 const FAILED = "Couldn't open this plant";

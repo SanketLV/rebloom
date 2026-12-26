@@ -1,11 +1,11 @@
 import type { Diagnosis } from '@/diagnosis/types';
 import { migrate } from '@/storage/migrations';
-import { getPlantPlan, listPlants } from '@/storage/plantsRepo';
+import { getPlantPlan, listPlants, savePlantVisit } from '@/storage/plantsRepo';
 import { getScan, persistScan } from '@/storage/scansRepo';
 import { CACHE, DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { createTestDb, type TestDb } from '@/testing/sqljs';
 
-import { discardUnsavedScan, saveAsPlant, saveFeedback, savePlantVisit, storeAnswers } from '../saveScan';
+import { discardUnsavedScan, saveAsPlant, saveFeedback, storeAnswers } from '../saveScan';
 import type { ScanState } from '../session';
 
 jest.mock('@/backend/diagnose', () => ({ confirmDiagnose: jest.fn(async () => {}) }));

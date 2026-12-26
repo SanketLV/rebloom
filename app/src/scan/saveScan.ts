@@ -8,6 +8,7 @@ import { deleteStoredPhoto, persistPhoto } from '@/photos/photos';
 import { validateName, validateRoom } from '@/plants/validation';
 import type { Db } from '@/storage/db';
 import { insertPlant, plantOfScan, saveVisit, updatePlant } from '@/storage/plantsRepo';
+import { serializeSave } from '@/storage/saveQueue';
 import {
   discardScan,
   getScan,
@@ -27,22 +28,6 @@ type Options = { now?: () => string; newId?: () => string };
 type Saved = { photoStored: true; persisted: true };
 
 const isoNow = () => new Date().toISOString();
-
-// App-wide promise queue: serializes saves so concurrent attempts (e.g. feedback
-// in flight while saving to My Plants, or across different scans) run one at a
-// time and cannot collide with "cannot start a transaction within a transaction".
-let saveQueue: Promise<unknown> = Promise.resolve();
-
-function serializeSave<T>(op: () => Promise<T>): Promise<T> {
-  const next = saveQueue.catch(() => {}).then(op);
-  saveQueue = next;
-  return next;
-}
-
-// A standalone check-in must commit outside any unrelated scan transaction.
-export function savePlantVisit(...args: Parameters<typeof saveVisit>): ReturnType<typeof saveVisit> {
-  return serializeSave(() => saveVisit(...args));
-}
 
 // Checked before anything is copied or written.
 type SavableState = ScanState & {
