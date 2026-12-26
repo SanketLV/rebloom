@@ -1,6 +1,7 @@
 import { isLowConfidence } from '@/diagnosis/confidence';
 import { CONDITION_IDS } from '@/diagnosis/conditions';
 import { questionFrom, speciesFrom, treatmentFrom } from '@/diagnosis/kindwiseMap';
+import { markVerdict } from '@/diagnosis/rejection';
 import type {
   Answers,
   Candidate,
@@ -224,7 +225,7 @@ export async function saveAnswers(
 }
 
 // Only answers to questions we still ask.
-function answersFrom(raw: unknown): Answers {
+export function answersFrom(raw: unknown): Answers {
   const stored = (raw ?? {}) as Record<string, unknown>;
   return Object.fromEntries(
     QUESTIONS.flatMap((q) => {
@@ -319,6 +320,33 @@ export async function getScan(db: Db, id: string): Promise<StoredScan | null> {
     questionAnswer: (['yes', 'no', 'not_sure'] as const).find((a) => a === row.question_answer),
     rejected: row.rejected === 1,
   };
+}
+
+// A reopened copy can submit feedback after care was saved. Apply its verdict to
+// the stored candidates so the journal's diagnosis and growing context stay intact.
+export async function markRecoveryVerdict(
+  db: Db,
+  id: string,
+  shown: Diagnosis,
+  rejected: boolean,
+  now: string,
+): Promise<boolean> {
+  const row = await db.getFirstAsync<{ model_result: string; final_result: string }>(
+    'SELECT model_result, final_result FROM scans WHERE id = ? AND deleted_at IS NULL AND recovery IS NOT NULL',
+    [id],
+  );
+  if (!row) return false;
+  const mark = (raw: string) => {
+    const candidates = parseCandidates(raw);
+    return candidates.length
+      ? toStored(markVerdict({ diagnoserId: shown.diagnoserId, candidates }, shown, rejected).candidates)
+      : raw;
+  };
+  await db.runAsync(
+    'UPDATE scans SET model_result = ?, final_result = ?, updated_at = ? WHERE id = ?',
+    [mark(row.model_result), mark(row.final_result), now, id],
+  );
+  return true;
 }
 
 // A scan has at most one live feedback row: answering again soft-deletes the

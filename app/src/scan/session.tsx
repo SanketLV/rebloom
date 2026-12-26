@@ -1,7 +1,8 @@
 import { randomUUID } from 'expo-crypto';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { markVerdict } from '@/diagnosis/rejection';
+import { isDemoDiagnoser, isUnsure } from '@/diagnosis/confidence';
+import { isRejected, markVerdict } from '@/diagnosis/rejection';
 import { applyAnswers, applyQuestionAnswer } from '@/diagnosis/rerank';
 import type {
   Answer,
@@ -12,6 +13,7 @@ import type {
   QuestionId,
 } from '@/diagnosis/types';
 import { deleteCachedPhoto } from '@/photos/photos';
+import { careContext, type CareContext } from '@/plants/recovery';
 
 // Where the scan's row stands (kindwise-diagnosis plan D5): none (nothing written), pending (sent,
 // no result yet), ready (result here, not saved), done (saved as a plant).
@@ -40,10 +42,17 @@ export type ScanState = {
   rejected?: boolean;
   // When the photo was taken (UTC ISO), so the treatment plan can say which scan it is from.
   scannedAt?: string;
+  firstVisit?: ConfirmedRecoveryAction & { context: FirstVisitContext };
 };
+
+export type ConfirmedRecoveryAction = { choice: string; confirmedAt: string };
+type FirstVisitContext = CareContext & { diseaseId: string | null };
 
 export type ScanSession = {
   state: ScanState;
+  // One request for the Result screen's save sheet, consumed when it regains focus.
+  pendingVisitRef: { current: string | null };
+  confirmFirstVisit(scanId: string, visit: ConfirmedRecoveryAction): void;
   startScan(sourceUri: string): void;
   setPrepared(photo: PreparedPhoto): void;
   setDiagnosis(diagnosis: Diagnosis): void;
@@ -82,6 +91,35 @@ function rerank(diagnosis: Diagnosis, answers: Answers, questionAnswer?: Questio
   return applyAnswers(applyQuestionAnswer(diagnosis, questionAnswer), answers);
 }
 
+function firstVisitContext(state: ScanState): FirstVisitContext | null {
+  const { result, diagnosis, answers } = state;
+  const top = result?.candidates[0];
+  if (!result || !top) return null;
+  const context = careContext(
+    top,
+    answers.location,
+    isUnsure(result, diagnosis),
+    isDemoDiagnoser(result.diagnoserId),
+    isRejected(result.candidates, state.rejected ?? false),
+  );
+  return context && { ...context, diseaseId: top.disease?.id ?? null };
+}
+
+function reconcileFirstVisit(state: ScanState): ScanState {
+  const previous = state.firstVisit?.context;
+  if (!previous) return state;
+  const current = firstVisitContext(state);
+  // An answer edit can change the guidance behind the same choice ID.
+  if (
+    current &&
+    current.topic === previous.topic &&
+    current.setting === previous.setting &&
+    current.unsure === previous.unsure &&
+    current.diseaseId === previous.diseaseId
+  ) return state;
+  return { ...state, firstVisit: undefined };
+}
+
 const emptyScan = (): ScanState => ({
   scanId: randomUUID(),
   sourceUri: null,
@@ -113,6 +151,7 @@ type Props = {
 
 export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) {
   const [state, setState] = useState(emptyScan);
+  const pendingVisitRef = useRef<ScanSession['pendingVisitRef']['current']>(null);
   // The latest state for event handlers and cleanup, which can run before a re-render.
   const latest = useRef<ScanState>(null);
   const discardRef = useRef(onDiscard);
@@ -122,6 +161,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
 
   const update = (change: (current: ScanState) => ScanState) => {
     const next = change(latest.current ?? state);
+    if (!next.firstVisit) pendingVisitRef.current = null;
     latest.current = next;
     setState(next);
   };
@@ -139,6 +179,16 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
 
   const session: ScanSession = {
     state,
+    pendingVisitRef,
+    confirmFirstVisit(scanId, visit) {
+      update((current) => {
+        if (current.scanId !== scanId) return current;
+        const context = firstVisitContext(current);
+        if (!context) return current;
+        pendingVisitRef.current = scanId;
+        return { ...current, firstVisit: { ...visit, context } };
+      });
+    },
     startScan(sourceUri) {
       update((current) => {
         deleteTempFiles(current);
@@ -166,10 +216,10 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
         if (!current.diagnosis) return current;
         // Whatever the stage: a save still running may be making the row (no row, nothing stored).
         onAnswered?.(current.scanId, current.answers, current.questionAnswer ?? null);
-        return {
+        return reconcileFirstVisit({
           ...current,
           result: rerank(current.diagnosis, current.answers, current.questionAnswer),
-        };
+        });
       });
     },
     restoreAnswers(answers, questionAnswer) {
@@ -182,12 +232,12 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
       update((current) => {
         const { diagnosis, result } = current;
         if (current.scanId !== shown.scanId || !shown.result || !diagnosis || !result) return current;
-        return {
+        return reconcileFirstVisit({
           ...current,
           rejected,
           diagnosis: markVerdict(diagnosis, shown.result, rejected),
           result: markVerdict(result, shown.result, rejected),
-        };
+        });
       });
     },
     markPersisted(scanId, stage = 'done') {
@@ -210,7 +260,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
         if (current.stage === 'pending' || current.stage === 'ready') {
           discardRef.current?.(current.scanId);
         }
-        return { ...current, stage: 'none', persisted: false, photoStored: false };
+        return { ...current, stage: 'none', persisted: false, photoStored: false, firstVisit: undefined };
       });
     },
     resume({ scanId, photo, diagnosis, answers = {}, questionAnswer, rejected, scannedAt }) {

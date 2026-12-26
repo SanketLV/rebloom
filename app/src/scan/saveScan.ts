@@ -7,12 +7,14 @@ import type { Answers, Diagnosis, PreparedPhoto, QuestionAnswer } from '@/diagno
 import { deleteStoredPhoto, persistPhoto } from '@/photos/photos';
 import { validateName, validateRoom } from '@/plants/validation';
 import type { Db } from '@/storage/db';
-import { insertPlant, plantOfScan, updatePlant } from '@/storage/plantsRepo';
+import { insertPlant, plantOfScan, saveVisit, updatePlant } from '@/storage/plantsRepo';
+import { serializeSave } from '@/storage/saveQueue';
 import {
   discardScan,
   getScan,
   insertPendingScan,
   markReady,
+  markRecoveryVerdict,
   persistScan,
   replaceFeedback,
   saveAnswers,
@@ -21,23 +23,12 @@ import {
   type Verdict,
 } from '@/storage/scansRepo';
 
-import type { ScanState } from './session';
+import type { ConfirmedRecoveryAction, ScanState } from './session';
 
 type Options = { now?: () => string; newId?: () => string };
 type Saved = { photoStored: true; persisted: true };
 
 const isoNow = () => new Date().toISOString();
-
-// App-wide promise queue: serializes saves so concurrent attempts (e.g. feedback
-// in flight while saving to My Plants, or across different scans) run one at a
-// time and cannot collide with "cannot start a transaction within a transaction".
-let saveQueue: Promise<unknown> = Promise.resolve();
-
-function serializeSave<T>(op: () => Promise<T>): Promise<T> {
-  const next = saveQueue.catch(() => {}).then(op);
-  saveQueue = next;
-  return next;
-}
 
 // Checked before anything is copied or written.
 type SavableState = ScanState & {
@@ -116,7 +107,7 @@ export async function saveAsPlant(
   db: Db,
   state: ScanState,
   input: { name: string; room: string | null },
-  { now = isoNow, newId = randomUUID }: Options = {},
+  { now = isoNow, newId = randomUUID, firstVisit }: Options & { firstVisit?: ConfirmedRecoveryAction } = {},
 ): Promise<Saved & { plantId: string }> {
   const name = validateName(input.name);
   if (!name.ok) throw new Error(`Invalid plant name: ${name.reason}`);
@@ -127,13 +118,22 @@ export async function saveAsPlant(
 
   return serializeSave(async () => {
     const existing = await plantOfScan(db, state.scanId);
-    const plantId = existing ?? newId();
+    const plantId = existing?.id ?? newId();
     const at = now();
+    const plant = { id: plantId, name: name.value, room: room?.value ?? null };
+    // A reopened copy can have stale answers and a second confirmation. Once care is
+    // recorded, its scan supplies the journal context and the original check-in time.
+    if (existing?.hasRecovery) {
+      await updatePlant(db, plant, at);
+      return { plantId, photoStored: true, persisted: true };
+    }
     const current = await withStoredVerdicts(db, state);
     await withStoredPhoto(db, current, async (photoPath) => {
-      const plant = { id: plantId, name: name.value, room: room?.value ?? null };
       await (existing ? updatePlant : insertPlant)(db, plant, at);
       await persistScan(db, scanInput(current, photoPath, plantId), at);
+      if (firstVisit) {
+        await saveVisit(db, plantId, current.scanId, null, firstVisit.choice, firstVisit.confirmedAt, at);
+      }
     });
     return { plantId, photoStored: true, persisted: true };
   });
@@ -148,15 +148,17 @@ export async function saveFeedback(
   assertSavable(state);
   return serializeSave(async () => {
     const at = now();
-    const current = await withStoredVerdicts(db, state);
-    await withStoredPhoto(db, current, async (photoPath) => {
+    await withStoredPhoto(db, state, async (photoPath) => {
       const no = feedback.verdict === 'no';
-      const marked = {
-        ...current,
-        diagnosis: markVerdict(current.diagnosis, current.result, no),
-        result: markVerdict(current.result, current.result, no),
-      };
-      await persistScan(db, scanInput(marked, photoPath, null), at);
+      if (!(await markRecoveryVerdict(db, state.scanId, state.result, no, at))) {
+        const current = await withStoredVerdicts(db, state);
+        const marked = {
+          ...current,
+          diagnosis: markVerdict(current.diagnosis, current.result, no),
+          result: markVerdict(current.result, current.result, no),
+        };
+        await persistScan(db, scanInput(marked, photoPath, null), at);
+      }
       await replaceFeedback(
         db,
         {

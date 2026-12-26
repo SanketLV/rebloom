@@ -40,4 +40,14 @@ export const QUESTIONS: Question[] = [
       { id: 'change_none', label: 'Nothing has changed', chip: 'No recent changes' },
     ],
   },
+  // treatment-protocols-v1: shapes the treatment plan only, so no re-ranking rule uses it.
+  {
+    id: 'location',
+    text: 'Where is it growing?',
+    options: [
+      { id: 'location_indoor_pot', label: 'Indoors in a pot', chip: 'Indoors in a pot' },
+      { id: 'location_outdoor_pot', label: 'Outdoors in a pot', chip: 'Outdoors in a pot' },
+      { id: 'location_ground', label: 'In the ground', chip: 'In the ground' },
+    ],
+  },
 ];

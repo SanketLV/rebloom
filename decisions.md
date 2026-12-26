@@ -28,6 +28,18 @@ Technical decisions and iteration cycles, newest first. A decision is never edit
 
 ## Decisions
 
+### D-14: Local recovery journal and guided follow-ups (2026-12-25) — Proposed for review
+- Context: the ridge gourd scan returned generic feeding and repotting notes. A gardener needs a concrete first step, an observable outcome and a way to change course.
+- Decision: use a versioned set of local rules for the first seven care topics. Record the selected observations and actions on the owning scan. Only confirm a product the person says matches the conditions. A check never authorises a repeat application. Today shows when to look again. An optional camera overlay compares a plant with the saved scan without taking another picture.
+- Consequences: no extra scan credit or server work. People judge the change themselves. Day 2, 3 and 7 are prompts to observe. No automated cure claim. Keep a reader for journal v1 when changing the rules. Device, independent code and horticultural review remain open.
+- Details: [.planning/specs/adaptive-recovery.md](.planning/specs/adaptive-recovery.md).
+
+### D-13: Claude checks the sourced steps against their page (2026-12-20) — Accepted
+- Context: treatment-protocols-v1 requirement 7 says Sanket compares each sourced step with its page and is recorded as checker.
+- Options: A) Sanket checks; B) Claude checks the page text line by line, Sanket reads the diff.
+- Decision: B, at Sanket's request. Checked against the RHS "Nutrient deficiencies" page text on 2026-12-20; recorded as "Claude, at Sanket's request". Four lines were reworded to match the page, one added ("signs look alike"), and the draft's "simple test kit" claim was dropped (not in the page text).
+- Consequences: faster, but the check is by the same author as the wording. The high-risk diff read by a person still applies. A second problem's steps get their own check.
+
 ### D-12: Project operating files at the repo root (2026-12-18) — Accepted
 - Context: rules, context, decisions and workflows were spread over CLAUDE.md, READMEs, private agent memory and chat.
 - Decision: `AGENTS.md`, `memories.md`, `decisions.md`, `workflows.md`, `references/` at the root; five role agents in `.claude/agents/`. CLAUDE.md imports AGENTS.md only, so the rest costs no context until read.

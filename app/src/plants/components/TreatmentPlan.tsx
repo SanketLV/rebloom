@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react';
 import {
   Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,8 +16,10 @@ import { ChevronLeftIcon } from '@/components/icons';
 import { DemoTag } from '@/scan/components/DemoTag';
 import { colors, radius, spacing, touchTarget, type } from '@/theme/tokens';
 
+import type { SourcedSteps } from '../sourcedSteps';
 import type { TreatmentView } from '../treatmentView';
 import { formatDay } from '../formatDay';
+import { RecoveryCard, type RecoveryProps } from './RecoveryCard';
 
 // The header both routes share, also while a saved plant is loading or failed to load.
 export function TreatmentFrame({ onBack, children }: { onBack: () => void; children: ReactNode }) {
@@ -66,6 +69,37 @@ function CareCard({ title, notes }: { title: string; notes: string[] }) {
     <View style={styles.card}>
       <Heading>{title}</Heading>
       <Notes notes={notes} dot={colors.primary} />
+    </View>
+  );
+}
+
+// Steps from a trusted page (treatment-protocols-v1 part B). The link opens only the fixed URL from
+// the table, never text from Kindwise.
+function Sourced({ sourced }: { sourced: SourcedSteps }) {
+  const { name, title, url } = sourced.source;
+  // One open at a time: a double tap opened the browser twice (break-test #5).
+  const opening = useRef(false);
+  const open = () => {
+    if (opening.current) return;
+    opening.current = true;
+    // Rejects only when no app can open https; offline, the browser shows its own message.
+    Linking.openURL(url)
+      .catch(() => {})
+      .finally(() => {
+        opening.current = false;
+      });
+  };
+  return (
+    <View style={styles.card}>
+      <Heading>{sourced.title}</Heading>
+      <Notes notes={sourced.steps} dot={colors.primary} />
+      <Pressable
+        onPress={open}
+        accessibilityRole="link"
+        accessibilityLabel={`Source: ${name}, ${title}. Opens in your browser.`}
+        style={styles.source}>
+        <Text style={[type.small, styles.link]}>Source: {name}</Text>
+      </Pressable>
     </View>
   );
 }
@@ -124,6 +158,7 @@ function unsureText(healthy: boolean, hasNotes: boolean): string {
 }
 
 type Props = {
+  recovery?: RecoveryProps;
   view: TreatmentView;
   photoUri: string | null;
   // The plant's name, or the species of a scan that isn't saved yet.
@@ -135,15 +170,25 @@ type Props = {
 };
 
 // Artboard 08 Treatment, without the parts Kindwise has no data for (see the spec).
-export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo, rejected }: Props) {
+export function TreatmentPlan({
+  view,
+  photoUri,
+  subject,
+  scannedAt,
+  demo,
+  rejected,
+  recovery,
+}: Props) {
   const insets = useSafeAreaInsets();
+  const [reference, setReference] = useState(false);
   // Large text needs the full width, so the photo moves above it.
   const stacked = useWindowDimensions().fontScale > 1.3;
-  const { title, healthy, unsure, natural, prevention, chemical, about } = view;
+  const { title, healthy, unsure, natural, prevention, chemical, about, sourced } = view;
   const gentle = natural.length + prevention.length;
   const hasNotes = gentle + chemical.length > 0;
   // No product advice for a problem the user says is wrong.
   const shownChemical = rejected ? [] : chemical;
+  const guidedRecovery = !healthy && !rejected && !demo ? recovery : undefined;
 
   return (
     <ScrollView
@@ -159,7 +204,7 @@ export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo, reject
           {!healthy && <Text style={[type.label, styles.label]}>Most likely</Text>}
           <Text
             accessibilityRole="header"
-            maxFontSizeMultiplier={1.6}
+            maxFontSizeMultiplier={2}
             style={[type.title, styles.text]}>
             {title}
           </Text>
@@ -170,7 +215,9 @@ export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo, reject
           )}
           {demo && <DemoTag full />}
           {rejected && (
-            <Text style={[type.caption, styles.muted]}>{"You said this diagnosis wasn't right."}</Text>
+            <Text style={[type.caption, styles.muted]}>
+              {"You said this diagnosis wasn't right."}
+            </Text>
           )}
         </View>
       </View>
@@ -178,7 +225,11 @@ export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo, reject
       {unsure && (
         <View style={styles.unsure}>
           <Text style={[type.bodyStrong, styles.warning]}>{"We're not sure yet"}</Text>
-          <Text style={[type.small, styles.text]}>{unsureText(healthy, gentle + shownChemical.length > 0)}</Text>
+          <Text style={[type.small, styles.text]}>
+            {guidedRecovery
+              ? 'Use the checks below to narrow down the cause. Hold off on products.'
+              : unsureText(healthy, gentle + shownChemical.length > 0)}
+          </Text>
         </View>
       )}
 
@@ -195,15 +246,52 @@ export function TreatmentPlan({ view, photoUri, subject, scannedAt, demo, reject
             </Text>
           </View>
         )
+      ) : guidedRecovery ? (
+        <>
+          <RecoveryCard {...guidedRecovery} photo={photoUri} />
+          {sourced && <Sourced sourced={sourced} />}
+          {!guidedRecovery.journal && !guidedRecovery.context.unsure && !sourced && gentle > 0 && (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Original care notes"
+                accessibilityState={{ expanded: reference }}
+                onPress={() => setReference((value) => !value)}
+                style={styles.reference}>
+                <Text style={[type.bodyStrong, styles.link]}>
+                  {reference ? 'Hide original care notes' : 'Original care notes'}
+                </Text>
+              </Pressable>
+              {reference && (
+                <>
+                  <Message>
+                    These general notes may not apply to your plant. Follow one plan at a time.
+                  </Message>
+                  <CareCard title="Natural treatment" notes={natural} />
+                  <CareCard title="Care and prevention" notes={prevention} />
+                </>
+              )}
+            </>
+          )}
+        </>
+      ) : rejected ? (
+        <Message>
+          Check the diagnosis again before starting care. Try a clearer photo of the whole plant.
+        </Message>
       ) : (
         <>
           {!hasNotes && <Message>{"We don't have care steps for this one yet."}</Message>}
           {hasNotes && gentle === 0 && (
             <Message>{"We don't have natural steps for this one yet."}</Message>
           )}
+          {/* Like chemical: no advice for a problem the user says is wrong. */}
+          {sourced && !rejected && <Sourced sourced={sourced} />}
           <CareCard title="Natural treatment" notes={natural} />
           <CareCard title="Care and prevention" notes={prevention} />
           <Chemical notes={shownChemical} unsure={unsure} />
+          <Text style={[type.body, styles.text, styles.check]}>
+            Check again in 7 days. If new leaves still look wrong, scan again.
+          </Text>
         </>
       )}
 
@@ -286,4 +374,8 @@ const styles = StyleSheet.create({
   },
   healthyTitle: { color: colors.healthy },
   about: { paddingHorizontal: spacing.xs, gap: spacing.xs },
+  check: { paddingHorizontal: spacing.xs },
+  reference: { minHeight: 48, justifyContent: 'center' },
+  source: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start' },
+  link: { color: colors.primary, textDecorationLine: 'underline' },
 });

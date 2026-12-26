@@ -6,6 +6,8 @@ Format: `- YYYY-MM-DD: fact. (source)`
 
 ## Product
 
+- 2026-12-25: The ridge gourd scan returned a generic nutrient deficiency suggestion (0.463), no nutrient subtype and water deficiency as another possibility. A follow-up needs observations beyond the scan. See the Kindwise probe in .planning/plans/treatment-protocols-v1.md.
+
 - Rebloom is a plant-care app: scan a sick plant, get a diagnosis, follow a treatment plan, watch it recover over 7 days. Product docs live in Notion ("AI Plant Doctor App"); screens in the "Rebloom App Screens" design canvas. (references/README.md)
 - 3 free scans a month per account, counted on the server. Failed and not-a-plant scans don't count. (app/README.md)
 - Every demo result from `fakeDiagnoser` carries a **Demo** tag so it is never mistaken for a real one. (app/README.md)
@@ -19,6 +21,10 @@ Format: `- YYYY-MM-DD: fact. (source)`
 - Fonts: Bricolage Grotesque (headings) + Figtree (body). One family name per weight, because Android ignores `fontWeight` on custom fonts.
 
 ## Gotchas learned the hard way
+
+- 2026-12-26: A scan reopened during a plant save can submit a second save with stale answers or another initial confirmation. Once that scan has a recovery journal, duplicate plant saves update the plant name and room while preserving the scan context and original schedule. (PR #68)
+
+- 2026-12-26: A standalone recovery write on the same SQLite connection can join an open scan transaction and get rolled back after the app reports success. Use the scan save queue for standalone check-ins and keep the initial entry within the plant save transaction. (PR #68)
 
 - 2026-12-05: plant.id rejects `similar_images=false` (only `true` is valid; omit it). The local fake accepted it and hid the bug. Probe a real upstream once before trusting a fake. (PR #38)
 - 2026-12-07: Expo Go on the user's Android phone shares storage between copies with different slugs. Never run a test copy or a fake backend on that phone; give a device checklist for the real app instead.

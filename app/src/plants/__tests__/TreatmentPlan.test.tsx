@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet, useWindowDimensions } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Linking, StyleSheet, useWindowDimensions } from 'react-native';
 
 import { TreatmentPlan } from '../components/TreatmentPlan';
+import { SOURCED_STEPS } from '../sourcedSteps';
 import type { TreatmentView } from '../treatmentView';
 
 jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default);
@@ -21,6 +22,7 @@ const view = (part: Partial<TreatmentView> = {}): TreatmentView => ({
   prevention: ['Let the soil dry.'],
   chemical: ['Use a fungicide.'],
   about: 'Too much water.',
+  sourced: null,
   ...part,
 });
 
@@ -153,7 +155,7 @@ test.each([
   });
   await show();
   expect(StyleSheet.flatten(screen.getByTestId('plan-heading').props.style).flexDirection).toBe(dir);
-  expect(screen.getByRole('header', { name: 'Overwatering' }).props.maxFontSizeMultiplier).toBe(1.6);
+  expect(screen.getByRole('header', { name: 'Overwatering' }).props.maxFontSizeMultiplier).toBe(2);
 });
 
 const REJECTED = "You said this diagnosis wasn't right.";
@@ -161,14 +163,14 @@ const REJECTED = "You said this diagnosis wasn't right.";
 test('a diagnosis the user rejected says so and keeps chemical hidden', async () => {
   await show({}, { rejected: true });
   expect(screen.getByText(REJECTED)).toBeOnTheScreen();
-  expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
+  expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
   expect(screen.queryByRole('button')).toBeNull();
   expect(screen.queryByText('Chemical treatment')).toBeNull();
 });
 
 test('rejected with only chemical notes never promises notes it hides', async () => {
   await show({ natural: [], prevention: [], unsure: true }, { rejected: true });
-  expect(screen.getByText("We don't have natural steps for this one yet.")).toBeOnTheScreen();
+  expect(screen.getByText(/Check the diagnosis again/)).toBeOnTheScreen();
   expect(screen.getByText('A clearer photo may change this answer.')).toBeOnTheScreen();
 });
 
@@ -181,4 +183,113 @@ test('a rejected healthy result never says there is nothing to treat', async () 
 test('an accepted diagnosis has no such line', async () => {
   await show();
   expect(screen.queryByText(REJECTED)).toBeNull();
+});
+
+// treatment-protocols-v1
+const CHECK = 'Check again in 7 days. If new leaves still look wrong, scan again.';
+const NUTRIENT: Partial<TreatmentView> = {
+  title: 'Nutrient deficiency',
+  sourced: SOURCED_STEPS['nutrient deficiency'],
+};
+const SOURCE_LINK = 'Source: RHS, Nutrient deficiencies. Opens in your browser.';
+
+describe('Which nutrient?', () => {
+  test('shows the sourced steps above the Kindwise notes, with a named source link', async () => {
+    await show(NUTRIENT);
+    const heading = screen.getByRole('header', { name: 'Which nutrient?' });
+    expect(heading).toBeOnTheScreen();
+    for (const step of SOURCED_STEPS['nutrient deficiency'].steps) {
+      expect(screen.getByText(step)).toBeOnTheScreen();
+    }
+    const headers = screen.getAllByRole('header').map((h) => h.props.children);
+    expect(headers.indexOf('Which nutrient?')).toBeLessThan(headers.indexOf('Natural treatment'));
+    expect(screen.getByRole('link', { name: SOURCE_LINK })).toBeOnTheScreen();
+    expect(screen.getByText('Source: RHS')).toBeOnTheScreen();
+  });
+
+  test('the link opens the fixed RHS page, and a failure to open is not a crash', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('no browser'));
+    await show(NUTRIENT);
+    await fireEvent.press(screen.getByRole('link', { name: SOURCE_LINK }));
+    expect(open).toHaveBeenCalledWith(
+      'https://www.rhs.org.uk/prevention-protection/nutrient-deficiencies',
+    );
+    open.mockRestore();
+  });
+
+  // Break-test #5: a double tap opened the browser twice.
+  test('a double tap opens the page once; after it opened, the link works again', async () => {
+    let opened: () => void = () => {};
+    const open = jest
+      .spyOn(Linking, 'openURL')
+      .mockImplementation(() => new Promise<void>((resolve) => (opened = resolve)));
+    await show(NUTRIENT);
+    const link = screen.getByRole('link', { name: SOURCE_LINK });
+    await act(async () => {
+      fireEvent.press(link);
+      fireEvent.press(link);
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+    await act(async () => opened());
+    await fireEvent.press(link);
+    expect(open).toHaveBeenCalledTimes(2);
+    open.mockRestore();
+  });
+
+  test('a failed open does not lock the link', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('no browser'));
+    await show(NUTRIENT);
+    await fireEvent.press(screen.getByRole('link', { name: SOURCE_LINK }));
+    await fireEvent.press(screen.getByRole('link', { name: SOURCE_LINK }));
+    expect(open).toHaveBeenCalledTimes(2);
+    open.mockRestore();
+  });
+
+  test('the link is a full touch target and has no fixed height, so large text wraps', async () => {
+    await show(NUTRIENT);
+    const style = StyleSheet.flatten(screen.getByRole('link', { name: SOURCE_LINK }).props.style);
+    expect(style.minHeight).toBeGreaterThanOrEqual(44);
+    expect(style.height).toBeUndefined();
+  });
+
+  test('hidden when the user rejected the diagnosis', async () => {
+    await show(NUTRIENT, { rejected: true });
+    expect(screen.queryByRole('header', { name: 'Which nutrient?' })).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  test('unsure: the unsure box stays on top and the steps still say "likely"', async () => {
+    await show({ ...NUTRIENT, unsure: true });
+    expect(screen.getByText("We're not sure yet")).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Which nutrient?' })).toBeOnTheScreen();
+    expect(screen.getByText(/likely nitrogen/)).toBeOnTheScreen();
+  });
+
+  test('not shown without sourced steps', async () => {
+    await show();
+    expect(screen.queryByRole('header', { name: 'Which nutrient?' })).toBeNull();
+  });
+});
+
+describe('check line', () => {
+  test('ends the steps of a problem, below chemical and above About', async () => {
+    await show();
+    expect(screen.getByText(CHECK)).toBeOnTheScreen();
+  });
+
+  test.each([
+    ['no notes at all', { natural: [], prevention: [], chemical: [] }, {}],
+    ['an unsure problem', { unsure: true }, {}],
+  ])('also with %s', async (_case, part, props) => {
+    await show(part, props);
+    expect(screen.getByText(CHECK)).toBeOnTheScreen();
+  });
+
+  test.each([
+    ['healthy', HEALTHY],
+    ['healthy but unsure', { ...HEALTHY, unsure: true }],
+  ])('not on a %s result', async (_case, part) => {
+    await show(part);
+    expect(screen.queryByText(CHECK)).toBeNull();
+  });
 });

@@ -1,9 +1,12 @@
+import { isDemoDiagnoser } from '@/diagnosis/confidence';
 import { treatmentFrom } from '@/diagnosis/kindwiseMap';
 import { isRejected } from '@/diagnosis/rejection';
-import type { Candidate, Treatment } from '@/diagnosis/types';
+import type { Answer, Candidate, Treatment } from '@/diagnosis/types';
+import { careContext, nextVisit, recordVisit } from '@/plants/recovery';
 
 import type { Db } from './db';
-import { parseCandidates, parseJson, type ScanStatus } from './scansRepo';
+import { serializeSave } from './saveQueue';
+import { answersFrom, parseCandidates, parseJson, type ScanStatus } from './scansRepo';
 
 // The newest scan of plant `p` that hasn't been removed.
 const LATEST_SCAN = `SELECT id FROM scans
@@ -33,14 +36,18 @@ export async function insertPlant(db: Db, plant: PlantInput, now: string): Promi
   );
 }
 
-// The plant a scan was saved as, unless that plant was removed.
-export async function plantOfScan(db: Db, scanId: string): Promise<string | null> {
-  const row = await db.getFirstAsync<{ id: string }>(
-    `SELECT p.id FROM scans s JOIN plants p ON p.id = s.plant_id
+// The plant and journal state for this exact scan, which may no longer be its latest scan.
+export async function plantOfScan(
+  db: Db,
+  scanId: string,
+): Promise<{ id: string; hasRecovery: boolean } | null> {
+  const row = await db.getFirstAsync<{ id: string; has_recovery: number }>(
+    `SELECT p.id, s.recovery IS NOT NULL AS has_recovery
+     FROM scans s JOIN plants p ON p.id = s.plant_id
      WHERE s.id = ? AND s.deleted_at IS NULL AND p.deleted_at IS NULL`,
     [scanId],
   );
-  return row?.id ?? null;
+  return row ? { id: row.id, hasRecovery: row.has_recovery === 1 } : null;
 }
 
 export async function updatePlant(db: Db, plant: PlantInput, now: string): Promise<void> {
@@ -84,6 +91,8 @@ export async function listPlants(db: Db): Promise<PlantSummary[]> {
 
 // What the treatment plan of a saved plant is built from.
 export type PlantPlan = {
+  scanId: string;
+  recovery: string | null;
   name: string;
   photoPath: string;
   scannedAt: string;
@@ -93,11 +102,15 @@ export type PlantPlan = {
   unsure: boolean;
   // The user said "No" to the problem on top.
   rejected: boolean;
+  // "Where is it growing?"; undefined on scans saved before it was asked.
+  location?: Answer;
 };
 
 // Null when there is nothing to show: unknown or removed plant, no scan, or an unreadable result.
 export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null> {
   const row = await db.getFirstAsync<{
+    scan_id: string;
+    recovery: string | null;
     name: string;
     photo_path: string;
     created_at: string;
@@ -106,9 +119,10 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     treatment: string | null;
     low_confidence: number;
     verdict: string | null;
+    answers: string | null;
   }>(
-    `SELECT p.name, s.photo_path, s.created_at, s.diagnoser_id, s.final_result, s.treatment,
-       s.low_confidence, f.verdict
+    `SELECT p.name, s.id AS scan_id, s.recovery, s.photo_path, s.created_at, s.diagnoser_id, s.final_result, s.treatment,
+       s.low_confidence, f.verdict, s.answers
      FROM plants p
      JOIN scans s ON s.id = (${LATEST_SCAN})
      LEFT JOIN scan_feedback f ON f.scan_id = s.id AND f.deleted_at IS NULL
@@ -119,6 +133,8 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
   const candidate = candidates[0];
   if (!row || !candidate) return null;
   return {
+    scanId: row.scan_id,
+    recovery: row.recovery,
     name: row.name,
     photoPath: row.photo_path,
     scannedAt: row.created_at,
@@ -128,7 +144,100 @@ export async function getPlantPlan(db: Db, id: string): Promise<PlantPlan | null
     // Anything but a clear "no" counts as unsure.
     unsure: row.low_confidence !== 0,
     rejected: isRejected(candidates, row.verdict === 'no'),
+    location: answersFrom(parseJson(row.answers)).location,
   };
+}
+
+export async function saveVisit(
+  db: Db,
+  plantId: string,
+  scanId: string,
+  previous: string | null,
+  choice: string,
+  at: string,
+  updatedAt = at,
+): Promise<string> {
+  const plan = await getPlantPlan(db, plantId);
+  if (!plan || plan.scanId !== scanId || plan.recovery !== previous) throw new Error('Stale plan');
+  const ctx = careContext(
+    plan.candidate,
+    plan.location,
+    plan.unsure,
+    isDemoDiagnoser(plan.diagnoserId),
+    plan.rejected,
+  );
+  if (!ctx) throw new Error('Ineligible plan');
+  const recovery = recordVisit(ctx, previous, choice, at);
+  // A late write from a previous screen must never replace someone else's check-in.
+  const result = await db.runAsync(
+    `UPDATE scans SET recovery = ?, updated_at = ?
+     WHERE id = ? AND plant_id = ? AND deleted_at IS NULL AND recovery IS ?
+     AND id = (SELECT (${LATEST_SCAN}) FROM plants p WHERE p.id = ? AND p.deleted_at IS NULL)`,
+    [recovery, updatedAt, scanId, plantId, previous, plantId],
+  );
+  if (result.changes !== 1) throw new Error('Stale check-in');
+  return recovery;
+}
+
+// Standalone check-ins share the queue with scan saves and removals.
+export function savePlantVisit(...args: Parameters<typeof saveVisit>): ReturnType<typeof saveVisit> {
+  return serializeSave(() => saveVisit(...args));
+}
+
+type CheckPlant = {
+  id: string;
+  name: string;
+  photoPath: string;
+};
+
+export type ScheduledCheck = CheckPlant & { dueAt: string; watch: string };
+export type UnreadableCheck = CheckPlant & { dueAt: null };
+
+export async function scheduledChecks(db: Db, now: string): Promise<(ScheduledCheck | UnreadableCheck)[]> {
+  const rows = await db.getAllAsync<{
+    id: string;
+    name: string;
+    photo_path: string;
+    final_result: string;
+    answers: string;
+    low_confidence: number;
+    diagnoser_id: string;
+    recovery: string;
+    verdict: string | null;
+  }>(
+    `SELECT p.id, p.name, s.photo_path, s.final_result, s.answers, s.low_confidence,
+      s.diagnoser_id, s.recovery, f.verdict FROM plants p
+     JOIN scans s ON s.id = (${LATEST_SCAN})
+     LEFT JOIN scan_feedback f ON f.scan_id = s.id AND f.deleted_at IS NULL
+     WHERE p.deleted_at IS NULL AND s.recovery IS NOT NULL`,
+    [],
+  );
+  return rows
+    .flatMap<ScheduledCheck | UnreadableCheck>((row) => {
+      const candidates = parseCandidates(row.final_result);
+      const plant = { id: row.id, name: row.name, photoPath: row.photo_path };
+      if (!candidates.length) return [{ ...plant, dueAt: null }];
+      const ctx = careContext(
+        candidates[0],
+        answersFrom(parseJson(row.answers)).location,
+        row.low_confidence !== 0,
+        isDemoDiagnoser(row.diagnoser_id),
+        isRejected(candidates, row.verdict === 'no'),
+      );
+      if (!ctx) return [];
+      const visit = nextVisit(ctx, row.recovery, now);
+      if (!visit) return [{ ...plant, dueAt: null }];
+      return visit.dueAt
+        ? [
+            {
+              ...plant,
+              dueAt: visit.dueAt,
+              watch: visit.hint,
+            },
+          ]
+        : [];
+    })
+    .sort((a, b) => (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999'));
 }
 
 // Rooms already used, for the Save sheet's chips.

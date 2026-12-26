@@ -67,7 +67,7 @@ export interface Diagnoser {
   diagnose(photo: PreparedPhoto, options: { scanId: string }): Promise<Diagnosis>;
 }
 
-export type QuestionId = 'watering' | 'light' | 'recent_change';
+export type QuestionId = 'watering' | 'light' | 'recent_change' | 'location';
 
 export type OptionId =
   | 'water_2_3_days'
@@ -81,7 +81,10 @@ export type OptionId =
   | 'change_repotted'
   | 'change_moved'
   | 'change_heater_ac'
-  | 'change_none';
+  | 'change_none'
+  | 'location_indoor_pot'
+  | 'location_outdoor_pot'
+  | 'location_ground';
 
 export type Answer = OptionId | 'not_sure';
 

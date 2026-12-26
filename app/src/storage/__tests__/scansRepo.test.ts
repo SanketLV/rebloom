@@ -395,6 +395,19 @@ describe('answers on a ready scan', () => {
     expect((await getScan(db, 'scan-1'))?.answers).toEqual({ light: 'light_low' });
   });
 
+  test('the location answer is stored and read back; an unknown one is dropped', async () => {
+    await ready();
+    await db.runAsync('UPDATE scans SET answers = ?', [
+      '{"location":"location_ground","light":"light_low"}',
+    ]);
+    expect((await getScan(db, 'scan-1'))?.answers).toEqual({
+      location: 'location_ground',
+      light: 'light_low',
+    });
+    await db.runAsync('UPDATE scans SET answers = ?', ['{"location":"location_moon"}']);
+    expect((await getScan(db, 'scan-1'))?.answers).toEqual({});
+  });
+
   test('unknown or broken stored values are dropped', async () => {
     await ready();
     await db.runAsync('UPDATE scans SET answers = ?, question_answer = ?', [

@@ -37,6 +37,55 @@ async function setup() {
   return { ...hook, session: () => hook.result.current };
 }
 
+const firstVisit = { choice: 'wet', confirmedAt: '2026-12-26T08:00:00.000Z' };
+
+async function setupRecovery() {
+  const { session } = await setup();
+  await act(async () => {
+    session().setDiagnosis({
+      diagnoserId: 'kindwise-v1',
+      candidates: [{ conditionId: 'overwatering', confidence: 0.8 }],
+    });
+    session().answer('location', 'location_indoor_pot');
+    session().finish();
+  });
+  const shown = session().state;
+  await act(async () => session().confirmFirstVisit(shown.scanId, firstVisit));
+  return { session, shown };
+}
+
+test('resubmitting answers with the same care context keeps the action and original timestamp', async () => {
+  const { session, shown } = await setupRecovery();
+  await act(async () => {
+    session().answer('light', 'not_sure');
+    session().finish();
+  });
+  expect(session().state.firstVisit).toMatchObject(firstVisit);
+  expect(session().pendingVisitRef.current).toBe(shown.scanId);
+});
+
+test('changing the growing location clears the action and its save request', async () => {
+  const { session } = await setupRecovery();
+  await act(async () => {
+    session().answer('location', 'location_ground');
+    session().finish();
+  });
+  expect(session().state.firstVisit).toBeUndefined();
+  expect(session().pendingVisitRef.current).toBeNull();
+});
+
+test.each([false, true])('feedback keeps the save request only while the diagnosis is eligible (%s)', async (rejected) => {
+  const { session, shown } = await setupRecovery();
+  await act(async () => session().setRejected(shown, rejected));
+  if (rejected) {
+    expect(session().state.firstVisit).toBeUndefined();
+    expect(session().pendingVisitRef.current).toBeNull();
+  } else {
+    expect(session().state.firstVisit).toMatchObject(firstVisit);
+    expect(session().pendingVisitRef.current).toBe(shown.scanId);
+  }
+});
+
 test('a new scan is dated at the shutter, a retake dates again', async () => {
   jest.useFakeTimers({ now: new Date('2026-12-19T08:00:00.000Z') });
   try {

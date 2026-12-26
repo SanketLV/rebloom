@@ -9,6 +9,7 @@ import * as saveScan from '@/scan/saveScan';
 import * as plantsRepo from '@/storage/plantsRepo';
 import { persistScan, replaceFeedback, type ScanInput } from '@/storage/scansRepo';
 import { DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
+import { KINDWISE_NOTES } from '@/testing/kindwiseNotes';
 import { mockCamera, mockKvStore, mockSqlite } from '@/testing/nativeMocks';
 
 jest.mock('expo-font', () => ({
@@ -93,9 +94,11 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 const back = () => fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+const showReference = async () =>
+  fireEvent.press(await screen.findByRole('button', { name: 'Original care notes' }));
 
 describe('from a scan result', () => {
-  async function reachResult() {
+  async function reachResult(location = 'Indoors in a pot') {
     const view = await renderRouter('./src/app', { initialUrl: '/scan' });
     await fireEvent.press(
       await screen.findByRole('button', { name: 'Take photo' }, { timeout: 5000 }),
@@ -112,11 +115,11 @@ describe('from a scan result', () => {
     );
     await anyway();
     await screen.findByText('How often do you water it?');
-    const answers = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it'];
+    const answers = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it', location];
     for (const [i, answer] of answers.entries()) {
       await fireEvent.press(screen.getByRole('radio', { name: answer }));
       await fireEvent.press(
-        screen.getByRole('button', { name: i === 2 ? 'See my diagnosis' : 'Continue' }),
+        screen.getByRole('button', { name: i === answers.length - 1 ? 'See my diagnosis' : 'Continue' }),
       );
     }
     await screen.findByText('Most likely');
@@ -134,6 +137,7 @@ describe('from a scan result', () => {
 
     expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
     expect(screen.getByText('Monstera deliciosa')).toBeOnTheScreen();
+    await showReference();
     expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
     expect(screen.getByText('Let the soil dry.')).toBeOnTheScreen();
     expect(screen.getByText('About water excess.')).toBeOnTheScreen();
@@ -148,6 +152,28 @@ describe('from a scan result', () => {
     await openPlan(view, 'See treatment plan');
     await androidBack.press();
     await waitFor(() => expect(view).toHavePathname('/scan/result'));
+  });
+
+  test('an action recorded during a scan opens the existing save sheet and saves with the plant', async () => {
+    const view = await reachResult();
+    await openPlan(view, 'See treatment plan');
+    await fireEvent.press(screen.getByRole('button', { name: 'Stays wet or puddles form' }));
+    const confirmed = Date.now();
+    await fireEvent.press(screen.getByRole('button', { name: 'I did this' }));
+    await screen.findByText(/Keep your recovery log/);
+    jest.setSystemTime(confirmed + 86_400_000);
+    await fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
+    await editWatering('Every 2–3 days');
+    await openPlan(view, 'See treatment plan');
+    expect(await screen.findByText('Give excess water a way out')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Save plant to start tracking' }));
+    await screen.findByText(/Keep your recovery log/);
+    await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
+    await waitFor(() => expect(view).toHavePathname('/plants'));
+    const [check] = await plantsRepo.scheduledChecks(mockSqlite.db(), new Date().toISOString());
+    expect(check && 'watch' in check ? check.watch : null).toMatch(/draining/);
+    expect(check.dueAt).toBe(new Date(confirmed + 2 * 86_400_000).toISOString());
+    expect(mockDiagnose).toHaveBeenCalledTimes(1);
   });
 
   test('an unsure result stays unsure on the plan', async () => {
@@ -196,19 +222,51 @@ describe('from a scan result', () => {
     await giveFeedback('Yes');
     await openPlan(view, 'See treatment plan');
     expect(screen.queryByText("You said this diagnosis wasn't right.")).toBeNull();
-    expect(screen.getByText('Chemical treatment')).toBeOnTheScreen();
+    expect(screen.getByText('How does the soil feel near the roots?')).toBeOnTheScreen();
+    expect(screen.queryByText('Use a fungicide.')).toBeNull();
   });
 
   async function editWatering(answer: string) {
     await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
     await fireEvent.press(await screen.findByRole('radio', { name: answer }));
-    for (const name of ['Continue', 'Continue', 'See my diagnosis']) {
+    for (const name of ['Continue', 'Continue', 'Continue', 'See my diagnosis']) {
       await fireEvent.press(screen.getByRole('button', { name }));
     }
     await screen.findByText('Most likely');
   }
 
   const REJECTED = "You said this diagnosis wasn't right.";
+
+  // treatment-protocols-v1: the plan fits where the plant grows.
+  test('"In the ground" hides the repot note and keeps the rest', async () => {
+    const view = await reachResult('In the ground');
+    expect(screen.getByText('In the ground')).toBeOnTheScreen();
+    await openPlan(view, 'See treatment plan');
+    expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
+    await showReference();
+    expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
+    expect(screen.getByText('Let the soil dry.')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Stays wet or puddles form' }));
+    expect(screen.getByText('Check in 2 days')).toBeOnTheScreen();
+  });
+
+  test('editing the answer to a pot brings the repot note back', async () => {
+    const view = await reachResult('In the ground');
+    await openPlan(view, 'See treatment plan');
+    expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
+    await back();
+    await waitFor(() => expect(view).toHavePathname('/scan/result'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Edit answers' }));
+    for (let i = 0; i < 3; i += 1) {
+      await fireEvent.press(await screen.findByRole('button', { name: 'Continue' }));
+    }
+    await fireEvent.press(screen.getByRole('radio', { name: 'Outdoors in a pot' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'See my diagnosis' }));
+    await screen.findByText('Outdoors in a pot');
+    await openPlan(view, 'See treatment plan');
+    await showReference();
+    expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
+  });
 
   // PR #48 review: "No" was said about one problem, not about whatever tops the ranking later.
   test('"No" stays with its problem when edited answers move another one to the top', async () => {
@@ -476,6 +534,155 @@ async function openSaved(scan: Partial<ScanInput> = {}) {
 }
 
 describe('from a saved plant', () => {
+  // treatment-protocols-v1: the ridge gourd case of 2026-12-19, with Kindwise's real notes.
+  const NUTRIENT = {
+    conditionId: null,
+    confidence: 0.46,
+    disease: disease('nd', 'nutrient deficiency'),
+  };
+  const ridgeGourd = (location: 'location_ground' | 'location_outdoor_pot') => ({
+    modelResult: [NUTRIENT],
+    finalResult: [NUTRIENT],
+    answers: { location },
+    treatment: { nd: KINDWISE_NOTES['nutrient deficiency'] },
+  });
+
+  test.each([false, true])('Today surfaces an unreadable log with another check-in present: %s', async (mixed) => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    await openMyPlants();
+    await savePlant('p1', ridgeGourd('location_ground'));
+    const db = mockSqlite.db();
+    await db.runAsync('UPDATE scans SET recovery = ? WHERE id = ?', ['{broken', 'scan-p1']);
+    if (mixed) {
+      await savePlant('p2', ridgeGourd('location_ground'));
+      await db.runAsync('UPDATE plants SET name = ? WHERE id = ?', ['Fern', 'p2']);
+      await plantsRepo.saveVisit(db, 'p2', 'scan-p2', null, 'wet', NOW);
+    }
+    await fireEvent.press(await screen.findByRole('tab', { name: 'Today' }));
+    const unreadable = await screen.findByRole('button', { name: /Turiya.*couldn’t read/i });
+    expect(announce).toHaveBeenCalledWith(
+      (mixed ? 'Planned check-ins, 1. ' : '') + 'Couldn’t read 1 recovery log.',
+    );
+    expect(screen.queryByText('No check-ins planned')).toBeNull();
+    if (mixed) expect(screen.getByRole('button', { name: /Fern.*check/i })).toBeOnTheScreen();
+    await fireEvent.press(unreadable);
+    expect(await screen.findByText(/couldn’t read this recovery log/i)).toBeOnTheScreen();
+  });
+
+  test('offline recovery starts on the saved gourd, survives navigation and stops on worsening', async () => {
+    const network = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('offline'));
+    await openSaved(ridgeGourd('location_ground'));
+    const tap = async (name: string | RegExp) =>
+      fireEvent.press(await screen.findByRole('button', { name }));
+    await tap('Stays wet or puddles form');
+    expect(screen.getByText(/pause extra watering/i)).toBeOnTheScreen();
+    expect(screen.queryByText(/Apply missing nutrients/)).toBeNull();
+    await tap('I did this');
+    await screen.findByText(/Next check/);
+    await back();
+    await fireEvent.press(await screen.findByRole('tab', { name: 'Today' }));
+    await tap(/Turiya.*check/i);
+    await tap('It’s getting worse');
+    await tap('Save check-in');
+    expect(await screen.findByText('Get a second opinion')).toBeOnTheScreen();
+    expect(screen.queryByText('Chemical treatment')).toBeNull();
+    await back();
+    expect(await screen.findByText('No check-ins planned')).toBeOnTheScreen();
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  test('a failed entry can be retried, then the day 2 and 7 checks build one log', async () => {
+    await openSaved(ridgeGourd('location_ground'));
+    const tap = async (name: string | RegExp) => fireEvent.press(await screen.findByRole('button', { name }));
+    const db = mockSqlite.db();
+    const now = Date.now();
+    await tap('Stays wet or puddles form');
+    jest.spyOn(db, 'runAsync').mockRejectedValueOnce(new Error('disk'));
+    await tap('I did this');
+    expect(await screen.findByText(/Couldn’t save/)).toBeOnTheScreen();
+    expect((await plantsRepo.getPlantPlan(db, 'p1'))?.recovery).toBeNull();
+    await tap('I did this');
+    const visit = async (days: number) => {
+      await back();
+      jest.setSystemTime(now + days * 86400000 + 60000);
+      await act(async () => router.push('/plant/p1'));
+      await screen.findByText('Check-in due');
+    };
+    await visit(2);
+    await tap(/It’s improving/);
+    await tap('Save check-in');
+    await screen.findByText(/Next check/);
+    await visit(7);
+    await tap('No new damage, finish tracking');
+    await tap('Save check-in');
+    await screen.findByText('Tracking complete');
+    await tap('View recovery log');
+    expect(screen.getByText(/Stays wet or puddles form/)).toBeOnTheScreen();
+    expect(screen.getByText(/It’s improving/)).toBeOnTheScreen();
+    expect(await plantsRepo.scheduledChecks(db, new Date().toISOString())).toEqual([]);
+  });
+
+  test.each([true, false])('optional comparison never takes a picture, camera granted %s', async granted => {
+    mockCamera.setPermission(granted ? 'granted' : 'denied', false);
+    const network = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('offline'));
+    await openSaved(ridgeGourd('location_ground'));
+    const tap = async (name: string) => fireEvent.press(await screen.findByRole('button', { name }));
+    await tap('Stays wet or puddles form');
+    await tap('I did this');
+    expect(screen.queryByTestId('camera-view')).toBeNull();
+    await tap('Compare with camera');
+    if (granted) {
+      await screen.findByTestId('camera-view');
+      await tap('Show live view');
+      await tap('Show original');
+      expect(screen.getByLabelText('Original scan for comparison')).toBeOnTheScreen();
+    } else {
+      expect(await screen.findByText(/Camera access is off/)).toBeOnTheScreen();
+      expect(screen.queryByTestId('camera-view')).toBeNull();
+    }
+    await tap('Close comparison');
+    expect(screen.queryByTestId('camera-view')).toBeNull();
+    if (granted) {
+      await tap('Compare with camera');
+      await screen.findByTestId('camera-view');
+      await act(async () => router.push('/settings'));
+      expect(screen.queryByTestId('camera-view')).toBeNull();
+      await act(async () => router.back());
+      expect(await screen.findByRole('button', { name: 'Compare with camera' })).toBeOnTheScreen();
+      expect(screen.queryByTestId('camera-view')).toBeNull();
+    }
+    expect(screen.getByRole('button', { name: 'It’s getting worse' })).toBeOnTheScreen();
+    expect(mockCamera.takePicture).not.toHaveBeenCalled();
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  test('in the ground: "Which nutrient?" with its source, and no replant or repot notes', async () => {
+    await openSaved(ridgeGourd('location_ground'));
+    expect(screen.getByRole('header', { name: 'Which nutrient?' })).toBeOnTheScreen();
+    expect(
+      screen.getByRole('link', { name: 'Source: RHS, Nutrient deficiencies. Opens in your browser.' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/Replant the plant/)).toBeNull();
+    expect(screen.queryByText(/repotted/)).toBeNull();
+    expect(screen.queryByText('Add manure or compost to the soil.')).toBeNull();
+    expect(screen.getByText(/Dry or waterlogged roots/)).toBeOnTheScreen();
+  });
+
+  test('an unsure result in a pot checks drainage without recommending repotting or feeding', async () => {
+    await openSaved(ridgeGourd('location_outdoor_pot'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Stays wet or puddles form' }));
+    expect(screen.getByText(/Empty standing water from the saucer/)).toBeOnTheScreen();
+    expect(screen.queryByText(/repotted/)).toBeNull();
+  });
+
+  test('another problem has no "Which nutrient?"', async () => {
+    await openSaved({ answers: { location: 'location_ground' } });
+    await showReference();
+    expect(screen.queryByRole('header', { name: 'Which nutrient?' })).toBeNull();
+    expect(screen.queryByText('Repot in fresh mix.')).toBeNull();
+    expect(screen.getByText('Let the soil dry.')).toBeOnTheScreen();
+  });
+
   test('shows the plant name, scan date and notes without using the network', async () => {
     const network = jest.spyOn(global, 'fetch').mockRejectedValue(new TypeError('offline'));
     const view = await openSaved();
@@ -483,6 +690,7 @@ describe('from a saved plant', () => {
     expect(view).toHavePathname('/plant/p1');
     expect(screen.getByRole('header', { name: 'Overwatering' })).toBeOnTheScreen();
     expect(screen.getByText('Turiya')).toBeOnTheScreen();
+    await showReference();
     expect(screen.getByText('Repot in fresh mix.')).toBeOnTheScreen();
     expect(screen.queryByText("We're not sure yet")).toBeNull();
     expect(network).not.toHaveBeenCalled();
@@ -554,6 +762,7 @@ describe('from a saved plant', () => {
     await waitFor(() => expect(announce).toHaveBeenCalledTimes(2));
     expect(announce).toHaveBeenLastCalledWith("Couldn't open this plant");
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    await showReference();
     expect(await screen.findByText('Repot in fresh mix.')).toBeOnTheScreen();
     await back();
     await waitFor(() => expect(view).toHavePathname('/plants'));
@@ -573,6 +782,8 @@ describe('from a saved plant', () => {
   test('Android Back on a cold link goes to My Plants, not out of the app', async () => {
     // Nothing can be saved before the app opens, so the read is answered directly.
     jest.spyOn(plantsRepo, 'getPlantPlan').mockResolvedValue({
+      scanId: 's1',
+      recovery: null,
       name: 'Turiya',
       photoPath: 'photos/a.jpg',
       scannedAt: NOW,

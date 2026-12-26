@@ -33,7 +33,7 @@ const CONDITION_BY_NAME: Record<string, ConditionId> = {
 };
 
 // review.md: strip invisible characters, trim, compare case- and accent-insensitively.
-const normalize = (name: string) =>
+export const normalize = (name: string) =>
   name
     .normalize('NFD')
     .replace(/[\p{Cf}\p{Mn}]/gu, '')

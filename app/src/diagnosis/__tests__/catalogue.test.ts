@@ -45,6 +45,8 @@ test('questions match the artboard exactly', () => {
       'Has anything changed recently?',
       ['Repotted it', 'Moved it to a new spot', 'A heater or AC nearby', 'Nothing has changed'],
     ],
+    // treatment-protocols-v1: asked last, only shapes the plan.
+    ['location', 'Where is it growing?', ['Indoors in a pot', 'Outdoors in a pot', 'In the ground']],
   ]);
 });
 

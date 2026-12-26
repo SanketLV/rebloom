@@ -237,27 +237,27 @@ describe('Questions', () => {
 
   test('one question at a time, with progress, and Continue only after an answer', async () => {
     await reachQuestions();
-    expect(screen.getByText('1 of 3')).toBeOnTheScreen();
+    expect(screen.getByText('1 of 4')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Pick an answer' })).toBeDisabled();
 
     await fireEvent.press(screen.getByRole('radio', { name: 'Every 2–3 days' }));
     expect(screen.getByRole('radio', { name: 'Every 2–3 days' })).toBeChecked();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-    expect(screen.getByText('2 of 3')).toBeOnTheScreen();
+    expect(screen.getByText('2 of 4')).toBeOnTheScreen();
     expect(screen.getByText('How much light does it get?')).toBeOnTheScreen();
   });
 
   test('"I\'m not sure" counts as an answer and moves on', async () => {
     await reachQuestions();
     await fireEvent.press(screen.getByRole('button', { name: "I'm not sure" }));
-    expect(screen.getByText('2 of 3')).toBeOnTheScreen();
+    expect(screen.getByText('2 of 4')).toBeOnTheScreen();
   });
 
   test('back on a later question goes to the previous one, keeping its answer', async () => {
     await reachQuestions();
     await answerQuestion('Every 2–3 days');
     await fireEvent.press(screen.getByRole('button', { name: 'Previous question' }));
-    expect(screen.getByText('1 of 3')).toBeOnTheScreen();
+    expect(screen.getByText('1 of 4')).toBeOnTheScreen();
     expect(screen.getByRole('radio', { name: 'Every 2–3 days' })).toBeChecked();
   });
 
@@ -267,7 +267,7 @@ describe('Questions', () => {
     await act(async () => {
       BackHandlerMock.press();
     });
-    expect(screen.getByText('1 of 3')).toBeOnTheScreen();
+    expect(screen.getByText('1 of 4')).toBeOnTheScreen();
   });
 
   test('back on the first question goes to the camera, not Analyzing', async () => {
@@ -281,7 +281,8 @@ describe('Questions', () => {
     const view = await reachQuestions();
     await answerQuestion('Every 2–3 days');
     await answerQuestion('Bright, indirect light');
-    await fireEvent.press(screen.getByRole('radio', { name: 'Repotted it' }));
+    await answerQuestion('Repotted it');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Indoors in a pot' }));
     await fireEvent.press(screen.getByRole('button', { name: 'See my diagnosis' }));
     await waitFor(() => expect(view).toHavePathname('/scan/result'));
   });
@@ -313,7 +314,7 @@ function scanStack(view: { getRouterState(): unknown }): string[] | null {
 }
 
 async function reachResult(
-  answers: string[] = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it'],
+  answers: string[] = ['Every 2–3 days', 'Bright, indirect light', 'Repotted it', 'Indoors in a pot'],
 ) {
   const view = await reachQuestions();
   for (const [i, answer] of answers.entries()) {
@@ -370,7 +371,7 @@ describe('Result', () => {
     const view = await shoot();
     await fireEvent.press(await screen.findByRole('button', { name: 'Use it anyway' }));
     await screen.findByText('How often do you water it?');
-    for (let i = 0; i < 3; i++)
+    for (let i = 0; i < 4; i++)
       await fireEvent.press(screen.getByRole('button', { name: "I'm not sure" }));
     await waitFor(() => expect(view).toHavePathname('/scan/result'));
     expect(await screen.findByText("We're not sure yet")).toBeOnTheScreen();
@@ -384,7 +385,7 @@ describe('Result', () => {
     await fireEvent.press(await screen.findByRole('button', { name: 'Use it anyway' }));
     await screen.findByText('How often do you water it?');
     await answerQuestion('Every 2–3 days');
-    for (let i = 0; i < 2; i++)
+    for (let i = 0; i < 3; i++)
       await fireEvent.press(await screen.findByRole('button', { name: "I'm not sure" }));
     await waitFor(() => expect(view).toHavePathname('/scan/result'));
     expect(await screen.findByText("We're not sure yet")).toBeOnTheScreen();
@@ -449,7 +450,7 @@ describe('Result', () => {
     const view = await shoot();
     await fireEvent.press(await screen.findByRole('button', { name: 'Use it anyway' }));
     await screen.findByText('How often do you water it?');
-    for (let i = 0; i < 3; i++)
+    for (let i = 0; i < 4; i++)
       await fireEvent.press(screen.getByRole('button', { name: "I'm not sure" }));
     await waitFor(() => expect(view).toHavePathname('/scan/result'));
     await fireEvent.press(await screen.findByText('Save to My Plants'));
@@ -579,7 +580,7 @@ describe('end to end', () => {
     await waitFor(() => expect(view).toHavePathname('/scan'));
     await fireEvent.press(screen.getByRole('button', { name: 'Take photo' }));
     await screen.findByText('How often do you water it?');
-    for (let i = 0; i < 3; i++)
+    for (let i = 0; i < 4; i++)
       await fireEvent.press(screen.getByRole('button', { name: "I'm not sure" }));
     await screen.findByText('Most likely');
     await saveFromResult('Second');
@@ -627,7 +628,8 @@ describe('review round 1', () => {
     const view = await reachQuestions();
     await answerQuestion('Every 2–3 days');
     await answerQuestion('Bright, indirect light');
-    await fireEvent.press(screen.getByRole('radio', { name: 'Repotted it' }));
+    await answerQuestion('Repotted it');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Indoors in a pot' }));
     await act(async () => {
       fireEvent.press(screen.getByRole('button', { name: 'See my diagnosis' }));
       fireEvent.press(screen.getByRole('button', { name: 'See my diagnosis' }));

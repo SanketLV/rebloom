@@ -3,6 +3,10 @@ import * as fc from 'fast-check';
 import { treatmentFrom } from '@/diagnosis/kindwiseMap';
 import type { Candidate, Treatment } from '@/diagnosis/types';
 import { parseCandidates, parseJson } from '@/storage/scansRepo';
+import { KINDWISE_NOTES } from '@/testing/kindwiseNotes';
+
+import { isPotOnly } from '../potOnly';
+import { SOURCED_STEPS } from '../sourcedSteps';
 
 import { treatmentView } from '../treatmentView';
 
@@ -39,6 +43,7 @@ test('shows the notes stored under the top disease, and nothing from another', (
     prevention: ['Let it dry.'],
     chemical: ['Fungicide.'],
     about: 'Too much water.',
+    sourced: null,
   });
 });
 
@@ -154,4 +159,104 @@ test('property: any stored JSON gives a safe view or none', () => {
   );
   expect(sickWithNotes).toBeGreaterThan(100);
   expect(healthyWithNotes).toBeGreaterThan(30);
+});
+
+// treatment-protocols-v1, part A: notes fit where the plant grows.
+describe('where the plant grows', () => {
+  const nutrient: Candidate = {
+    conditionId: null,
+    confidence: 0.46,
+    disease: { id: 'nd', name: 'nutrient deficiency', commonNames: [], description: null },
+  };
+  const real = { nd: KINDWISE_NOTES['nutrient deficiency'] };
+
+  test('in the ground: pot-only notes are gone, the rest keep their order', () => {
+    const view = treatmentView(nutrient, real, false, 'location_ground');
+    expect(view.natural).toEqual(['Add manure or compost to the soil.']);
+    expect(view.prevention).toEqual([
+      'Apply fertilizer regularly. Fertilizing is especially important during spring and summer.',
+      'Choose suitable neighboring plants. Plants with similar nutrient requirements should not be planted close to each other.',
+    ]);
+  });
+
+  test('the chemical group is never filtered', () => {
+    const map = { nd: notes({ chemical: ['Repot, then apply a pot drench.'] }) };
+    expect(treatmentView(nutrient, map, false, 'location_ground').chemical).toEqual([
+      'Repot, then apply a pot drench.',
+    ]);
+  });
+
+  test.each([undefined, 'not_sure', 'location_indoor_pot', 'location_outdoor_pot'] as const)(
+    '%s: every note shows',
+    (location) => {
+      const view = treatmentView(nutrient, real, false, location);
+      expect(view.natural).toEqual(real.nd.biological);
+      expect(view.prevention).toEqual(real.nd.prevention);
+      expect(view.chemical).toEqual(real.nd.chemical);
+    },
+  );
+
+  test('in the ground, every note pot-only: the gentle lists are empty, not missing', () => {
+    const map = { nd: notes({ biological: ['Repot it.'], prevention: ['Use a bigger pot.'] }) };
+    const view = treatmentView(nutrient, map, false, 'location_ground');
+    expect([view.natural, view.prevention]).toEqual([[], []]);
+  });
+});
+
+// treatment-protocols-v1, part B.
+describe('sourced steps', () => {
+  const named = (name: string): Candidate => ({
+    conditionId: null,
+    confidence: 0.5,
+    disease: { id: 'x', name, commonNames: [], description: null },
+  });
+
+  test('nutrient deficiency, in any case, gets the RHS steps', () => {
+    expect(treatmentView(named('Nutrient Deficiency'), {}, true).sourced).toBe(
+      SOURCED_STEPS['nutrient deficiency'],
+    );
+  });
+
+  test.each([
+    ['another problem', named('water deficiency')],
+    ['a demo result', { conditionId: 'sunburn', confidence: 0.7 } as Candidate],
+    [
+      'a healthy result that still names the disease',
+      { ...named('nutrient deficiency'), conditionId: 'healthy' } as Candidate,
+    ],
+  ])('%s gets none', (_case, top) => {
+    expect(treatmentView(top, {}, false).sourced).toBeNull();
+  });
+});
+
+test('property: the filter only removes notes, never edits one, and keeps the unsure flag', () => {
+  const line = fc.oneof(
+    fc.string(),
+    fc.constantFrom('Repot it.', 'Use a pot.', 'Remove spotted leaves.', 'Add potassium.'),
+  );
+  const lines = fc.array(line, { maxLength: 4 });
+  const location = fc.constantFrom(
+    undefined,
+    'not_sure',
+    'location_indoor_pot',
+    'location_outdoor_pot',
+    'location_ground',
+  ) as fc.Arbitrary<Parameters<typeof treatmentView>[3]>;
+  fc.assert(
+    fc.property(lines, lines, lines, fc.boolean(), location, (bio, prev, chem, unsure, where) => {
+      const view = treatmentView(
+        sick,
+        { d1: notes({ biological: bio, prevention: prev, chemical: chem }) },
+        unsure,
+        where,
+      );
+      const kept = (input: string[]) =>
+        where === 'location_ground' ? input.filter((n) => !isPotOnly(n)) : input;
+      expect(view.natural).toEqual(kept(bio));
+      expect(view.prevention).toEqual(kept(prev));
+      expect(view.chemical).toEqual(chem);
+      expect(view.unsure).toBe(unsure);
+    }),
+    { numRuns: 500 },
+  );
 });

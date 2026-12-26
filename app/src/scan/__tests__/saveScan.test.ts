@@ -1,11 +1,11 @@
 import type { Diagnosis } from '@/diagnosis/types';
 import { migrate } from '@/storage/migrations';
-import { getPlantPlan, listPlants } from '@/storage/plantsRepo';
+import { getPlantPlan, listPlants, savePlantVisit, scheduledChecks } from '@/storage/plantsRepo';
 import { getScan, persistScan } from '@/storage/scansRepo';
 import { CACHE, DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { createTestDb, type TestDb } from '@/testing/sqljs';
 
-import { saveAsPlant, saveFeedback, storeAnswers } from '../saveScan';
+import { discardUnsavedScan, saveAsPlant, saveFeedback, storeAnswers } from '../saveScan';
 import type { ScanState } from '../session';
 
 jest.mock('@/backend/diagnose', () => ({ confirmDiagnose: jest.fn(async () => {}) }));
@@ -129,6 +129,50 @@ describe('while a "No" is still being stored', () => {
   });
 });
 
+test('the first care entry and the new plant commit together or both roll back', async () => {
+  const real = { ...result, diagnoserId: 'kindwise-v1', candidates: [{ conditionId: 'overwatering' as const, confidence: 0.8 }] };
+  const current = state({ diagnosis: real, result: real });
+  await db.execAsync("CREATE TEMP TRIGGER fail_log BEFORE UPDATE OF recovery ON scans BEGIN SELECT RAISE(ABORT, 'full'); END;");
+  await expect(saveAsPlant(db, current, { name: 'Fern', room: null }, {
+    ...options(), firstVisit: { choice: 'wet', confirmedAt: NOW },
+  })).rejects.toThrow(/full/);
+  expect(await count(db, 'plants')).toBe(0);
+  expect(await count(db, 'scans')).toBe(0);
+  expect(fakeFs.has(storedPhoto)).toBe(false);
+});
+
+test('a standalone check-in survives rollback of an unrelated scan removal', async () => {
+  const real = { ...result, diagnoserId: 'kindwise-v1' };
+  const { plantId } = await saveAsPlant(db, state({ diagnosis: real, result: real }),
+    { name: 'Fern', room: null }, options());
+  let entered = () => {};
+  let release = () => {};
+  const inTransaction = new Promise<void>((resolve) => { entered = resolve; });
+  const finish = new Promise<void>((resolve) => { release = resolve; });
+  const transaction = db.withTransactionAsync.bind(db);
+  const stub = jest.spyOn(db, 'withTransactionAsync').mockImplementationOnce(
+    (task) => transaction(async () => {
+      await task();
+      entered();
+      await finish;
+      throw new Error('disk full');
+    }),
+  );
+  const removal = expect(discardUnsavedScan(db, 'unrelated', options())).rejects.toThrow('disk full');
+  try {
+    await inTransaction;
+    const checkIn = savePlantVisit(db, plantId, 'scan-1', null, 'wet', NOW);
+    expect((await getPlantPlan(db, plantId))?.recovery).toBeNull();
+    release();
+    await removal;
+    const journal = await checkIn;
+    expect((await getPlantPlan(db, plantId))?.recovery).toBe(journal);
+  } finally {
+    release();
+    stub.mockRestore();
+  }
+});
+
 test('saving a plant stores the photo, the plant and its scan', async () => {
   const out = await saveAsPlant(db, state(), { name: 'Fern', room: 'Kitchen' }, options());
   expect(out).toEqual({ plantId: 'id-1', photoStored: true, persisted: true });
@@ -228,6 +272,77 @@ test('feedback, then changed answers, then save: one scan with the new answers a
 describe('saving one scan as a plant twice', () => {
   const fern = { name: 'Fern', room: 'Kitchen' };
   const monty = { name: 'Monty', room: 'Office' };
+  const careScan = () => {
+    const real = { ...result, diagnoserId: 'kindwise-v1' };
+    return state({
+      diagnosis: real,
+      result: real,
+      answers: { location: 'location_indoor_pot' },
+    });
+  };
+  const careSaveOptions = () => ({
+    ...options(),
+    firstVisit: { choice: 'wet', confirmedAt: NOW },
+  });
+
+  test('resaving with edited answers keeps the original journal and scheduled check readable', async () => {
+    const original = careScan();
+    const { plantId } = await saveAsPlant(db, original, fern, careSaveOptions());
+    const journal = (await getPlantPlan(db, plantId))?.recovery;
+    expect(journal).toEqual(expect.any(String));
+    const edited = { ...original, answers: { location: 'location_ground' } } satisfies ScanState;
+    expect((await saveAsPlant(db, edited, monty, options())).plantId).toBe(plantId);
+    expect(await listPlants(db)).toEqual([expect.objectContaining({ id: plantId, ...monty })]);
+    expect(await getPlantPlan(db, plantId)).toMatchObject({
+      location: 'location_indoor_pot',
+      recovery: journal,
+    });
+    expect(await scheduledChecks(db, NOW)).toEqual([
+      expect.objectContaining({ id: plantId, name: monty.name, dueAt: '2026-10-26T10:00:00.000Z' }),
+    ]);
+  });
+
+  test('saving the same first action twice keeps one plant and the first confirmation time', async () => {
+    const original = careScan();
+    const [first, retry] = await Promise.all([
+      saveAsPlant(db, original, fern, careSaveOptions()),
+      saveAsPlant(db, original, monty, {
+        ...options(),
+        firstVisit: { choice: 'wet', confirmedAt: '2026-10-24T11:00:00.000Z' },
+      }),
+    ]);
+    expect(retry.plantId).toBe(first.plantId);
+    expect(await listPlants(db)).toEqual([expect.objectContaining({ id: first.plantId, ...monty })]);
+    const plan = await getPlantPlan(db, first.plantId);
+    expect(JSON.parse(plan?.recovery ?? '{}')).toMatchObject({
+      events: [{ id: 'wet', at: NOW }],
+    });
+    expect(await scheduledChecks(db, NOW)).toEqual([
+      expect.objectContaining({ id: first.plantId, dueAt: '2026-10-26T10:00:00.000Z' }),
+    ]);
+  });
+
+  test('feedback from a reopened scan marks the shown problem without overwriting recovery context', async () => {
+    const original = careScan();
+    const { plantId } = await saveAsPlant(db, original, fern, careSaveOptions());
+    const edited = {
+      ...original,
+      answers: { location: 'location_ground' },
+      result: { ...diagnosis, diagnoserId: 'kindwise-v1' },
+    } satisfies ScanState;
+    await saveFeedback(db, edited, { verdict: 'no', userGuess: 'something_else' }, options());
+    expect(await getPlantPlan(db, plantId)).toMatchObject({
+      location: 'location_indoor_pot',
+      candidate: { conditionId: 'overwatering' },
+      rejected: false,
+    });
+    expect((await getScan(db, original.scanId))?.diagnosis?.candidates).toContainEqual(
+      expect.objectContaining({ conditionId: 'underwatering', rejected: true }),
+    );
+    expect(await scheduledChecks(db, NOW)).toEqual([
+      expect.objectContaining({ id: plantId, dueAt: '2026-10-26T10:00:00.000Z' }),
+    ]);
+  });
 
   test('keeps one plant, with the last name and room and its diagnosis', async () => {
     const [first, second] = await Promise.all([

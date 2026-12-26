@@ -62,13 +62,13 @@ async function shoot() {
 }
 
 async function skipOurQuestions() {
-  for (let i = 0; i < 3; i += 1) await fireEvent.press(await screen.findByRole('button', { name: "I'm not sure" }));
+  for (let i = 0; i < 4; i += 1) await fireEvent.press(await screen.findByRole('button', { name: "I'm not sure" }));
 }
 
 test('a sick plant: Kindwise question first, then ours; the real result; saved with its species', async () => {
   const view = await shoot();
   await waitFor(() => expect(view).toHavePathname('/scan/questions'));
-  expect(screen.getByText('1 of 4')).toBeOnTheScreen();
+  expect(screen.getByText('1 of 5')).toBeOnTheScreen();
   expect(screen.getByRole('header', { name: 'Is the soil still wet a day after watering?' })).toBeOnTheScreen();
   expect(screen.queryByText('Demo')).toBeNull();
 
@@ -82,7 +82,7 @@ test('a sick plant: Kindwise question first, then ours; the real result; saved w
 
   await fireEvent.press(screen.getByRole('radio', { name: 'Yes' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-  expect(screen.getByText('2 of 4')).toBeOnTheScreen();
+  expect(screen.getByText('2 of 5')).toBeOnTheScreen();
   await skipOurQuestions();
 
   await waitFor(() => expect(view).toHavePathname('/scan/result'));
@@ -137,7 +137,7 @@ test('offline, then Scan later: My Plants finishes it when the server has it, an
   expect(server.diagnoseCalls.at(-2)).toMatchObject({ method: 'GET' });
   await fireEvent.press(row);
   await waitFor(() => expect(view).toHavePathname('/scan/questions'));
-  expect(screen.getByText('1 of 4')).toBeOnTheScreen();
+  expect(screen.getByText('1 of 5')).toBeOnTheScreen();
 });
 
 // Review #1: Kindwise saw a plant but named nothing we can show (only harmless classes).
@@ -162,7 +162,7 @@ test('a healthy plant: Looks healthy, the species, and Save instead of a treatme
   ];
   const view = await shoot();
   await waitFor(() => expect(view).toHavePathname('/scan/questions'));
-  expect(screen.getByText('1 of 3')).toBeOnTheScreen();
+  expect(screen.getByText('1 of 4')).toBeOnTheScreen();
   await skipOurQuestions();
   await waitFor(() => expect(view).toHavePathname('/scan/result'));
   expect(screen.getByRole('header', { name: 'Looks healthy' })).toBeOnTheScreen();
