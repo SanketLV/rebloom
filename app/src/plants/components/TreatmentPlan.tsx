@@ -188,6 +188,7 @@ export function TreatmentPlan({
   const hasNotes = gentle + chemical.length > 0;
   // No product advice for a problem the user says is wrong.
   const shownChemical = rejected ? [] : chemical;
+  const guidedRecovery = !healthy && !rejected && !demo ? recovery : undefined;
 
   return (
     <ScrollView
@@ -225,7 +226,7 @@ export function TreatmentPlan({
         <View style={styles.unsure}>
           <Text style={[type.bodyStrong, styles.warning]}>{"We're not sure yet"}</Text>
           <Text style={[type.small, styles.text]}>
-            {recovery
+            {guidedRecovery
               ? 'Use the checks below to narrow down the cause. Hold off on products.'
               : unsureText(healthy, gentle + shownChemical.length > 0)}
           </Text>
@@ -245,11 +246,11 @@ export function TreatmentPlan({
             </Text>
           </View>
         )
-      ) : recovery && !rejected && !demo ? (
+      ) : guidedRecovery ? (
         <>
-          <RecoveryCard {...recovery} photo={photoUri} />
+          <RecoveryCard {...guidedRecovery} photo={photoUri} />
           {sourced && <Sourced sourced={sourced} />}
-          {!recovery.journal && !recovery.context.unsure && !sourced && gentle > 0 && (
+          {!guidedRecovery.journal && !guidedRecovery.context.unsure && !sourced && gentle > 0 && (
             <>
               <Pressable
                 accessibilityRole="button"

@@ -22,6 +22,8 @@ Format: `- YYYY-MM-DD: fact. (source)`
 
 ## Gotchas learned the hard way
 
+- 2026-12-26: A standalone recovery write on the same SQLite connection can join an open scan transaction and get rolled back after the app reports success. Use the scan save queue for standalone check-ins and keep the initial entry within the plant save transaction. (PR #68)
+
 - 2026-12-05: plant.id rejects `similar_images=false` (only `true` is valid; omit it). The local fake accepted it and hid the bug. Probe a real upstream once before trusting a fake. (PR #38)
 - 2026-12-07: Expo Go on the user's Android phone shares storage between copies with different slugs. Never run a test copy or a fake backend on that phone; give a device checklist for the real app instead.
 - Production deploys (`functions deploy`, `db push --remote`) are blocked for agents by the auto-mode classifier. Hand the command to the user. Run them from `D:\Projects\rebloom`, or the entrypoint isn't found.

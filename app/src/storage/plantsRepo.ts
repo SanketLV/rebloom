@@ -214,7 +214,8 @@ export async function scheduledChecks(db: Db, now: string): Promise<(ScheduledCh
         isDemoDiagnoser(row.diagnoser_id),
         isRejected(candidates, row.verdict === 'no'),
       );
-      const visit = ctx && nextVisit(ctx, row.recovery, now);
+      if (!ctx) return [];
+      const visit = nextVisit(ctx, row.recovery, now);
       if (!visit) return [{ ...plant, dueAt: null }];
       return visit.dueAt
         ? [

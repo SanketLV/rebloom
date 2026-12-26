@@ -18,7 +18,7 @@ import { DemoTag } from '@/scan/components/DemoTag';
 import { FeedbackSheet } from '@/scan/components/FeedbackSheet';
 import { SaveSheet } from '@/scan/components/SaveSheet';
 import { saveAsPlant, saveFeedback } from '@/scan/saveScan';
-import { type ConfirmedRecoveryAction, useScanSession } from '@/scan/session';
+import { useScanSession } from '@/scan/session';
 import { listRooms } from '@/storage/plantsRepo';
 import { colors, radius, spacing, touchTarget, type } from '@/theme/tokens';
 
@@ -63,9 +63,8 @@ export default function ResultScreen() {
   // A fresh feedback sheet each time it opens.
   const [feedbackKey, setFeedbackKey] = useState(0);
   const [rooms, setRooms] = useState<string[]>([]);
-  const [firstVisit, setFirstVisit] = useState<ConfirmedRecoveryAction>();
   const { pendingVisitRef } = session;
-  const { diagnosis, result, photo, answers, stage } = session.state;
+  const { diagnosis, result, photo, answers, stage, firstVisit } = session.state;
 
   // One pushed screen per tap, even a double one. Cleared when Result is shown again.
   const opening = useRef(false);
@@ -74,8 +73,7 @@ export default function ResultScreen() {
       opening.current = false;
       const visit = pendingVisitRef.current;
       pendingVisitRef.current = null;
-      if (visit && visit.scanId === session.state.scanId) {
-        setFirstVisit(visit);
+      if (visit === session.state.scanId) {
         setSheet('save');
         listRooms(db).then(setRooms, () => setRooms([]));
       }
@@ -130,7 +128,6 @@ export default function ResultScreen() {
   };
 
   const openSave = () => {
-    setFirstVisit(undefined);
     setSheet('save');
     listRooms(db).then(setRooms, () => setRooms([]));
   };
@@ -143,7 +140,7 @@ export default function ResultScreen() {
   // Close the whole scan and land on My Plants; Back there won't reopen it.
   const savePlant = async (plant: { name: string; room: string | null }) => {
     const saved = session.state;
-    await saveAsPlant(db, saved, plant, { firstVisit });
+    await saveAsPlant(db, saved, plant, { firstVisit: saved.firstVisit });
     session.markPhotoStored(saved.scanId);
     session.markPersisted(saved.scanId);
     // The sheet stays open while saving, but a link can still close this screen: then leave the user

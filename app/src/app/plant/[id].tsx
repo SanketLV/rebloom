@@ -10,7 +10,8 @@ import { photoUri } from '@/photos/photos';
 import { TreatmentFrame, TreatmentPlan } from '@/plants/components/TreatmentPlan';
 import { careContext } from '@/plants/recovery';
 import { treatmentView } from '@/plants/treatmentView';
-import { getPlantPlan, saveVisit, type PlantPlan } from '@/storage/plantsRepo';
+import { savePlantVisit } from '@/scan/saveScan';
+import { getPlantPlan, type PlantPlan } from '@/storage/plantsRepo';
 import { colors, spacing, type } from '@/theme/tokens';
 
 const FAILED = "Couldn't open this plant";
@@ -77,7 +78,7 @@ export default function PlantPlanScreen() {
                   context,
                   journal: plan.recovery,
                   onConfirm: async (choice) => {
-                    const recovery = await saveVisit(
+                    const recovery = await savePlantVisit(
                       db,
                       id,
                       plan.scanId,

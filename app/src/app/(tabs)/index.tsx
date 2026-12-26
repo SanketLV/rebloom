@@ -27,34 +27,35 @@ export default function TodayScreen() {
   const insets = useSafeAreaInsets();
   const now = useCheckTime();
   const opening = useRef(false);
+  const hasLoaded = useRef(false);
   const [checks, setChecks] = useState<(ScheduledCheck | UnreadableCheck)[] | 'failed' | 'loading'>('loading');
   const [attempt, setAttempt] = useState(0);
   useFocusEffect(
     useCallback(() => {
       let active = true;
       opening.current = false;
-      const timer = setTimeout(
-        () =>
-          AccessibilityInfo.announceForAccessibility(
-            attempt ? 'Retrying check-ins' : 'Loading check-ins',
-          ),
+      // On refocus, the previous list stays visible while the refresh runs.
+      const timer = hasLoaded.current ? undefined : setTimeout(
+        () => AccessibilityInfo.announceForAccessibility(attempt ? 'Retrying check-ins' : 'Loading check-ins'),
         500,
       );
       scheduledChecks(db, new Date().toISOString())
         .then(
           (rows) => {
             if (!active) return;
+            hasLoaded.current = true;
             setChecks(rows);
             const unreadable = rows.filter((row) => row.dueAt === null).length;
-            if (rows.length) {
-              AccessibilityInfo.announceForAccessibility(
-                `Planned check-ins, ${rows.length - unreadable}.` +
-                  (unreadable ? ` Couldn’t read ${unreadable} recovery logs.` : ''),
-              );
-            }
+            const planned = rows.length - unreadable;
+            const announcement = [
+              planned ? `Planned check-ins, ${planned}.` : '',
+              unreadable ? `Couldn’t read ${unreadable} recovery ${unreadable === 1 ? 'log' : 'logs'}.` : '',
+            ].filter(Boolean).join(' ');
+            if (announcement) AccessibilityInfo.announceForAccessibility(announcement);
           },
           () => {
             if (!active) return;
+            hasLoaded.current = true;
             setChecks('failed');
             AccessibilityInfo.announceForAccessibility('Couldn’t load check-ins. Try again.');
           },
@@ -98,6 +99,7 @@ export default function TodayScreen() {
           <TextButton
             label="Try again"
             onPress={() => {
+              hasLoaded.current = false;
               setChecks('loading');
               setAttempt((value) => value + 1);
             }}

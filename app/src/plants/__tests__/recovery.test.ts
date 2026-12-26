@@ -92,9 +92,16 @@ test('kitchen compost is a slow garden option only and never stacks with feed', 
   expect(indoors.find((c) => c.product)?.action).toMatch(/houseplant/);
 });
 
-test('a stored label cannot drift to another condition or be replayed with stronger confidence', () => {
+test('confidence changes preserve the journal without unlocking a product option', () => {
   const raw = recordVisit(ground, null, 'wet', start);
-  expect(nextVisit({ ...ground, unsure: false }, raw, day2)).toBeNull();
+  const stronger = { ...ground, unsure: false };
+  expect(nextVisit(stronger, raw, day2)?.last?.id).toBe('wet');
+  const older = recordVisit(stronger, raw, 'older', day2);
+  expect(actions(stronger, older, '2027-01-03T10:00:00.000Z').some((c) => c.product)).toBe(false);
+  const rinse = recordVisit(mites, null, 'rinse', start);
+  const weaker = { ...mites, unsure: true };
+  expect(nextVisit(weaker, rinse, day7)?.last?.id).toBe('rinse');
+  expect(actions(weaker, rinse, day7).some((c) => c.product)).toBe(false);
   expect(nextVisit({ ...ground, topic: 'overwatering' }, raw, day2)).toBeNull();
 });
 

@@ -5,7 +5,7 @@ import { getScan, persistScan } from '@/storage/scansRepo';
 import { CACHE, DOCUMENT, fakeFs } from '@/testing/fileSystemFake';
 import { createTestDb, type TestDb } from '@/testing/sqljs';
 
-import { saveAsPlant, saveFeedback, storeAnswers } from '../saveScan';
+import { discardUnsavedScan, saveAsPlant, saveFeedback, savePlantVisit, storeAnswers } from '../saveScan';
 import type { ScanState } from '../session';
 
 jest.mock('@/backend/diagnose', () => ({ confirmDiagnose: jest.fn(async () => {}) }));
@@ -116,6 +116,38 @@ test('the first care entry and the new plant commit together or both roll back',
   expect(await count(db, 'plants')).toBe(0);
   expect(await count(db, 'scans')).toBe(0);
   expect(fakeFs.has(storedPhoto)).toBe(false);
+});
+
+test('a standalone check-in survives rollback of an unrelated scan removal', async () => {
+  const real = { ...result, diagnoserId: 'kindwise-v1' };
+  const { plantId } = await saveAsPlant(db, state({ diagnosis: real, result: real }),
+    { name: 'Fern', room: null }, options());
+  let entered = () => {};
+  let release = () => {};
+  const inTransaction = new Promise<void>((resolve) => { entered = resolve; });
+  const finish = new Promise<void>((resolve) => { release = resolve; });
+  const transaction = db.withTransactionAsync.bind(db);
+  const stub = jest.spyOn(db, 'withTransactionAsync').mockImplementationOnce(
+    (task) => transaction(async () => {
+      await task();
+      entered();
+      await finish;
+      throw new Error('disk full');
+    }),
+  );
+  const removal = expect(discardUnsavedScan(db, 'unrelated', options())).rejects.toThrow('disk full');
+  try {
+    await inTransaction;
+    const checkIn = savePlantVisit(db, plantId, 'scan-1', null, 'wet', NOW);
+    expect((await getPlantPlan(db, plantId))?.recovery).toBeNull();
+    release();
+    await removal;
+    const journal = await checkIn;
+    expect((await getPlantPlan(db, plantId))?.recovery).toBe(journal);
+  } finally {
+    release();
+    stub.mockRestore();
+  }
 });
 
 test('saving a plant stores the photo, the plant and its scan', async () => {

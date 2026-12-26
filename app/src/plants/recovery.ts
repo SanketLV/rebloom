@@ -81,6 +81,7 @@ export type Choice = {
   observation?: boolean;
 };
 type Entry = Choice & { at: string };
+type Journal = { history: Entry[]; originalContext: CareContext };
 type Visit = {
   question: string;
   hint: string;
@@ -426,8 +427,8 @@ function validTime(at: unknown): at is string {
 }
 
 // Replay only choices that were actually available at the time. Stored text never becomes advice.
-export function readJournal(ctx: CareContext, raw: string | null): Entry[] | null {
-  if (raw === null) return [];
+function replayJournal(ctx: CareContext, raw: string | null): Journal | null {
+  if (raw === null) return { history: [], originalContext: ctx };
   try {
     const data: unknown = JSON.parse(raw);
     if (
@@ -440,33 +441,49 @@ export function readJournal(ctx: CareContext, raw: string | null): Entry[] | nul
       !('setting' in data) ||
       data.setting !== ctx.setting ||
       !('unsure' in data) ||
-      data.unsure !== ctx.unsure ||
+      typeof data.unsure !== 'boolean' ||
       !('events' in data) ||
       !Array.isArray(data.events) ||
       !data.events.length
     )
       return null;
+    const originalContext = { ...ctx, unsure: data.unsure };
     const history: Entry[] = [];
     for (const event of data.events) {
       if (!validTime(event?.at) || event.at < (history.at(-1)?.at ?? '')) return null;
-      const choice = buildVisit(ctx, history, event.at).choices.find((c) => c.id === event.id);
+      const choice = buildVisit(originalContext, history, event.at).choices.find((c) => c.id === event.id);
       if (!choice) return null;
       history.push({ ...choice, at: event.at });
     }
-    return history;
+    return { history, originalContext };
   } catch {
     return null;
   }
 }
 
+export function readJournal(ctx: CareContext, raw: string | null): Entry[] | null {
+  return replayJournal(ctx, raw)?.history ?? null;
+}
+
+function nextJournalVisit(ctx: CareContext, journal: Journal, at: string) {
+  // Replay historical choices as recorded and use the more cautious context for new ones.
+  return buildVisit(
+    { ...ctx, unsure: ctx.unsure || journal.originalContext.unsure },
+    journal.history,
+    at,
+  );
+}
+
 export function nextVisit(ctx: CareContext, raw: string | null, at: string) {
-  const history = readJournal(ctx, raw);
-  return history && validTime(at) ? buildVisit(ctx, history, at) : null;
+  const journal = replayJournal(ctx, raw);
+  return journal && validTime(at) ? nextJournalVisit(ctx, journal, at) : null;
 }
 
 export function recordVisit(ctx: CareContext, raw: string | null, id: string, at: string): string {
-  const visit = nextVisit(ctx, raw, at);
-  if (!visit || at < (visit.last?.at ?? '') || !visit.choices.some((c) => c.id === id)) {
+  const journal = replayJournal(ctx, raw);
+  if (!journal || !validTime(at)) throw new Error('Invalid recovery step');
+  const visit = nextJournalVisit(ctx, journal, at);
+  if (at < (visit.last?.at ?? '') || !visit.choices.some((c) => c.id === id)) {
     throw new Error('Invalid recovery step');
   }
   const events = visit.history.map((e) => ({ id: e.id, at: e.at }));
@@ -474,7 +491,7 @@ export function recordVisit(ctx: CareContext, raw: string | null, id: string, at
     version: 1,
     topic: ctx.topic,
     setting: ctx.setting,
-    unsure: ctx.unsure,
+    unsure: journal.originalContext.unsure,
     events: [...events, { id, at }],
   });
 }

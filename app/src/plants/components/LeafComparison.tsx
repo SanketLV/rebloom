@@ -78,9 +78,12 @@ function Comparison({ uri, close }: { uri: string; close: () => void }) {
 }
 
 export function LeafComparison({ uri }: { uri: string }) {
+  return useIsFocused() ? <FocusedComparison uri={uri} /> : null;
+}
+
+function FocusedComparison({ uri }: { uri: string }) {
   const [open, setOpen] = useState(false);
-  const focused = useIsFocused();
-  if (open && focused) return <Comparison uri={uri} close={() => setOpen(false)} />;
+  if (open) return <Comparison uri={uri} close={() => setOpen(false)} />;
   return (
     <View>
       <TextButton label="Compare with camera" onPress={() => setOpen(true)} />

@@ -1,6 +1,6 @@
 import { normalize } from '@/diagnosis/kindwiseMap';
 
-// Steps paraphrased from one trusted page, checked against it by a person (spec part B). Not
+// Steps paraphrased from one trusted page, with source-check provenance below (spec part B). Not
 // Rebloom's own advice: no step adds a claim the page doesn't make, and none names a product,
 // dose or brand (sourcedSteps.test.ts enforces both the fields and the words).
 export type SourcedSteps = {

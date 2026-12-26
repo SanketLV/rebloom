@@ -162,6 +162,11 @@ describe('from a scan result', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'I did this' }));
     await screen.findByText(/Keep your recovery log/);
     jest.setSystemTime(confirmed + 86_400_000);
+    await fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
+    await openPlan(view, 'See treatment plan');
+    expect(await screen.findByText('Give excess water a way out')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Save plant to start tracking' }));
+    await screen.findByText(/Keep your recovery log/);
     await fireEvent.press(screen.getByRole('button', { name: 'Save plant' }));
     await waitFor(() => expect(view).toHavePathname('/plants'));
     const [check] = await plantsRepo.scheduledChecks(mockSqlite.db(), new Date().toISOString());
@@ -542,6 +547,7 @@ describe('from a saved plant', () => {
   });
 
   test.each([false, true])('Today surfaces an unreadable log with another check-in present: %s', async (mixed) => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
     await openMyPlants();
     await savePlant('p1', ridgeGourd('location_ground'));
     const db = mockSqlite.db();
@@ -553,6 +559,9 @@ describe('from a saved plant', () => {
     }
     await fireEvent.press(await screen.findByRole('tab', { name: 'Today' }));
     const unreadable = await screen.findByRole('button', { name: /Turiya.*couldn’t read/i });
+    expect(announce).toHaveBeenCalledWith(
+      (mixed ? 'Planned check-ins, 1. ' : '') + 'Couldn’t read 1 recovery log.',
+    );
     expect(screen.queryByText('No check-ins planned')).toBeNull();
     if (mixed) expect(screen.getByRole('button', { name: /Fern.*check/i })).toBeOnTheScreen();
     await fireEvent.press(unreadable);
@@ -632,6 +641,15 @@ describe('from a saved plant', () => {
     }
     await tap('Close comparison');
     expect(screen.queryByTestId('camera-view')).toBeNull();
+    if (granted) {
+      await tap('Compare with camera');
+      await screen.findByTestId('camera-view');
+      await act(async () => router.push('/settings'));
+      expect(screen.queryByTestId('camera-view')).toBeNull();
+      await act(async () => router.back());
+      expect(await screen.findByRole('button', { name: 'Compare with camera' })).toBeOnTheScreen();
+      expect(screen.queryByTestId('camera-view')).toBeNull();
+    }
     expect(screen.getByRole('button', { name: 'It’s getting worse' })).toBeOnTheScreen();
     expect(mockCamera.takePicture).not.toHaveBeenCalled();
     expect(network).not.toHaveBeenCalled();

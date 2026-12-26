@@ -36,6 +36,7 @@ test.each([
   'Empty the saucer after watering.',
   'Use a planter with good drainage.',
   'Move plants to a shadier place.',
+  'Move the plants to a shadier place.',
   'Relocate the plant to a sheltered spot.',
 ])('pot words as whole words: %s', (note) => {
   expect(isPotOnly(note)).toBe(true);

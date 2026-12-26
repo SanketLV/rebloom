@@ -15,6 +15,7 @@ export type RecoveryProps = {
   journal: string | null;
   onConfirm: (choice: string) => Promise<void>;
   fresh?: boolean;
+  confirmedChoice?: string;
 };
 
 function Control({
@@ -81,8 +82,8 @@ function SourceLink({ source: [name, url] }: { source: CareSource }) {
 
 const failedMessage = 'Couldn’t save. Try again or reopen the plant to see its latest entry.';
 
-export function RecoveryCard({ context, journal, onConfirm, fresh, photo }: RecoveryProps) {
-  const [selected, select] = useState<string>();
+export function RecoveryCard({ context, journal, onConfirm, fresh, photo, confirmedChoice }: RecoveryProps) {
+  const [selected, select] = useState(confirmedChoice);
   const [error, setError] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const now = useCheckTime();
@@ -112,7 +113,9 @@ export function RecoveryCard({ context, journal, onConfirm, fresh, photo }: Reco
   const { last, dueAt, choices, question, hint } = visit;
   const due = dueAt && now >= dueAt;
   const title = choice?.title ?? (last && !due ? last.title : question);
-  const confirm = choice?.product
+  const confirm = choice && choice.id === confirmedChoice
+    ? 'Save plant to start tracking'
+    : choice?.product
     ? 'I checked the label and used it'
     : choice?.observation
       ? last

@@ -39,6 +39,11 @@ function serializeSave<T>(op: () => Promise<T>): Promise<T> {
   return next;
 }
 
+// A standalone check-in must commit outside any unrelated scan transaction.
+export function savePlantVisit(...args: Parameters<typeof saveVisit>): ReturnType<typeof saveVisit> {
+  return serializeSave(() => saveVisit(...args));
+}
+
 // Checked before anything is copied or written.
 type SavableState = ScanState & {
   photo: NonNullable<ScanState['photo']>;

@@ -80,6 +80,18 @@ test('concurrent check-ins are saved once and old or removed scans leave Today',
   expect(await scheduledChecks(db, at(8))).toEqual([]);
 });
 
+test('a journal on a rejected diagnosis does not appear as unreadable on Today', async () => {
+  const scan = scanFor('p1', 's1', { diagnoserId: 'kindwise-v1' });
+  await insertPlant(db, { id: 'p1', name: 'Fern', room: null }, at(0));
+  await persistScan(db, scan, at(1));
+  await saveVisit(db, 'p1', 's1', null, 'wet', at(2));
+  await persistScan(db, {
+    ...scan,
+    finalResult: [{ conditionId: 'overwatering', confidence: 0.8, rejected: true }],
+  }, at(3));
+  expect(await scheduledChecks(db, at(4))).toEqual([]);
+});
+
 test('shows the latest scan of a plant', async () => {
   await insertPlant(db, { id: 'p1', name: 'Fern', room: null }, at(0));
   await persistScan(db, scanFor('p1', 's1'), at(1));

@@ -40,6 +40,7 @@ export type ScanState = {
   rejected?: boolean;
   // When the photo was taken (UTC ISO), so the treatment plan can say which scan it is from.
   scannedAt?: string;
+  firstVisit?: ConfirmedRecoveryAction;
 };
 
 export type ConfirmedRecoveryAction = { choice: string; confirmedAt: string };
@@ -47,7 +48,8 @@ export type ConfirmedRecoveryAction = { choice: string; confirmedAt: string };
 export type ScanSession = {
   state: ScanState;
   // One request for the Result screen's save sheet, consumed when it regains focus.
-  pendingVisitRef: { current: (ConfirmedRecoveryAction & { scanId: string }) | null };
+  pendingVisitRef: { current: string | null };
+  confirmFirstVisit(scanId: string, visit: ConfirmedRecoveryAction): void;
   startScan(sourceUri: string): void;
   setPrepared(photo: PreparedPhoto): void;
   setDiagnosis(diagnosis: Diagnosis): void;
@@ -145,6 +147,13 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
   const session: ScanSession = {
     state,
     pendingVisitRef,
+    confirmFirstVisit(scanId, visit) {
+      update((current) => {
+        if (current.scanId !== scanId) return current;
+        pendingVisitRef.current = scanId;
+        return { ...current, firstVisit: visit };
+      });
+    },
     startScan(sourceUri) {
       update((current) => {
         deleteTempFiles(current);
@@ -174,6 +183,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
         onAnswered?.(current.scanId, current.answers, current.questionAnswer ?? null);
         return {
           ...current,
+          firstVisit: undefined,
           result: rerank(current.diagnosis, current.answers, current.questionAnswer),
         };
       });
@@ -191,6 +201,7 @@ export function ScanSessionProvider({ children, onDiscard, onAnswered }: Props) 
         return {
           ...current,
           rejected,
+          firstVisit: undefined,
           diagnosis: markVerdict(diagnosis, shown.result, rejected),
           result: markVerdict(result, shown.result, rejected),
         };

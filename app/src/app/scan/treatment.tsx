@@ -18,7 +18,7 @@ function speciesLine(result: Diagnosis): string | null {
 
 // The plan for the scan on screen; a saved plant's plan is /plant/[id].
 export default function TreatmentScreen() {
-  const { state, pendingVisitRef } = useScanSession();
+  const { state, confirmFirstVisit } = useScanSession();
   const { diagnosis, result, photo, rejected = false, scannedAt, answers } = state;
   useAndroidBackOr('/plants');
   // A deep link or a restart has no scan to show.
@@ -43,12 +43,12 @@ export default function TreatmentScreen() {
                 context,
                 journal: null,
                 fresh: true,
+                confirmedChoice: state.firstVisit?.choice,
                 onConfirm: async (choice) => {
-                  pendingVisitRef.current = {
-                    scanId: state.scanId,
+                  confirmFirstVisit(state.scanId, state.firstVisit?.choice === choice ? state.firstVisit : {
                     choice,
                     confirmedAt: new Date().toISOString(),
-                  };
+                  });
                   goBackOr('/scan/result');
                 },
               }
